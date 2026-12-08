@@ -220,7 +220,7 @@ class ImageVM(app: Application) : BaseGenVM(app) {
     override val forVideo = false
 
     init {
-        ratio = "1:1"
+        ratio = "9:16"
         count = 4
     }
 

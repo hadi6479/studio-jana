@@ -67,11 +67,8 @@ class VideoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                             dest.delete()
                             return Result.success()
                         }
-                        val crop = Prefs.watermarkCrop
-                        if (crop > 0) {
-                            Library.update(id) { it.copy(progress = "Membuang watermark…") }
-                            WatermarkCleaner.clean(applicationContext, dest, crop)
-                        }
+                        Library.update(id) { it.copy(progress = "Memproses video (1080p / watermark)…") }
+                        VideoPost.process(applicationContext, dest, VideoPost.fromPrefs())
                         Library.update(id) {
                             it.copy(status = Status.DONE, filePath = dest.absolutePath, progress = null, error = null)
                         }

@@ -55,6 +55,25 @@ object Prefs {
         get() = sp.getInt("watermarkCrop", 8)
         set(v) = sp.edit().putInt("watermarkCrop", v).apply()
 
+    /** Mod watermark: sticker (tutup logo dengan sticker), crop, both, none */
+    var wmMode: String
+        get() = get("wmMode", "sticker")
+        set(v) = set("wmMode", v)
+
+    var stickerText: String
+        get() = get("stickerText", "PROMO")
+        set(v) = set("stickerText", v)
+
+    /** Kedudukan sticker: br, bl, tr, tl */
+    var stickerPos: String
+        get() = get("stickerPos", "br")
+        set(v) = set("stickerPos", v)
+
+    /** Besarkan video ke 1080p selepas siap */
+    var upscale1080: Boolean
+        get() = sp.getBoolean("upscale1080", true)
+        set(v) = sp.edit().putBoolean("upscale1080", v).apply()
+
     /** Gaya Auto Prompt video terakhir dipilih: hard, problem, santai, cerita */
     var promptStyle: String
         get() = get("promptStyle", "hard")

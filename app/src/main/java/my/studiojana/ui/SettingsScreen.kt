@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +52,10 @@ fun SettingsScreen() {
     var imageModel by remember { mutableStateOf(Prefs.imageModel) }
     var template by remember { mutableStateOf(Prefs.videoTemplate) }
     var wmCrop by remember { mutableStateOf(Prefs.watermarkCrop) }
+    var wmMode by remember { mutableStateOf(Prefs.wmMode) }
+    var stickerText by remember { mutableStateOf(Prefs.stickerText) }
+    var stickerPos by remember { mutableStateOf(Prefs.stickerPos) }
+    var up1080 by remember { mutableStateOf(Prefs.upscale1080) }
     var testing by remember { mutableStateOf(false) }
 
     fun save() {
@@ -59,6 +67,10 @@ fun SettingsScreen() {
         Prefs.promptModel = promptModel.ifBlank { Prefs.DEFAULT_PROMPT_MODEL }
         Prefs.videoTemplate = template
         Prefs.watermarkCrop = wmCrop
+        Prefs.wmMode = wmMode
+        Prefs.stickerText = stickerText.ifBlank { "PROMO" }
+        Prefs.stickerPos = stickerPos
+        Prefs.upscale1080 = up1080
         Prefs.imageModel = imageModel.ifBlank { "gemini-2.5-flash-image" }
     }
 
@@ -93,17 +105,49 @@ fun SettingsScreen() {
         OutlinedTextField(promptModel, { promptModel = it }, Modifier.fillMaxWidth(), label = { Text("Model Auto Prompt") }, singleLine = true)
 
         HorizontalDivider()
-        SectionTitle("Buang watermark video")
-        Text(
-            "Selepas video dimuat turun, app potong sedikit bucu kanan bawah (tempat logo) dan besarkan " +
-                "semula ke saiz asal. Kalau logo masih nampak, naikkan peratus.",
-            style = MaterialTheme.typography.bodySmall
-        )
+        SectionTitle("Proses video selepas siap")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Besarkan ke 1080p (720p jadi 1080p)", Modifier.weight(1f))
+            Switch(checked = up1080, onCheckedChange = { up1080 = it })
+        }
         ChoiceRow(
-            "Potongan",
-            listOf("0" to "Tutup", "6" to "6%", "8" to "8%", "10" to "10%", "12" to "12%", "15" to "15%"),
-            wmCrop.toString()
-        ) { wmCrop = it.toInt() }
+            "Watermark",
+            listOf(
+                "sticker" to "Sticker sendiri",
+                "crop" to "Potong logo",
+                "both" to "Potong + sticker",
+                "none" to "Tiada"
+            ),
+            wmMode
+        ) { wmMode = it }
+        if (wmMode == "crop" || wmMode == "both") {
+            ChoiceRow(
+                "Potongan bucu kanan bawah",
+                listOf("6" to "6%", "8" to "8%", "10" to "10%", "12" to "12%", "15" to "15%"),
+                wmCrop.toString()
+            ) { wmCrop = it.toInt() }
+        }
+        if (wmMode == "sticker" || wmMode == "both") {
+            OutlinedTextField(
+                stickerText, { stickerText = it.take(20) }, Modifier.fillMaxWidth(),
+                label = { Text("Tulisan sticker") }, singleLine = true
+            )
+            ChoiceRow(
+                "Kedudukan",
+                listOf("br" to "Kanan bawah", "bl" to "Kiri bawah", "tr" to "Kanan atas", "tl" to "Kiri atas"),
+                stickerPos
+            ) { stickerPos = it }
+            val preview = remember(stickerText) {
+                my.studiojana.work.VideoPost.stickerBitmap(stickerText, 1080).asImageBitmap()
+            }
+            Text("Pratonton sticker:", style = MaterialTheme.typography.labelLarge)
+            Image(bitmap = preview, contentDescription = null, modifier = Modifier.height(44.dp))
+        }
+        Text(
+            "Tekan Simpan. Tetapan ini digunakan untuk video yang siap selepas ini.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         HorizontalDivider()
         SectionTitle("Templat Auto Prompt video")

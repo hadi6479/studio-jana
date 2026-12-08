@@ -47,6 +47,7 @@ fun CategoryPicker(selected: String, onSelect: (String) -> Unit) {
     val cats by Saved.categories.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var manage by remember { mutableStateOf(false) }
 
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -60,6 +61,13 @@ fun CategoryPicker(selected: String, onSelect: (String) -> Unit) {
             label = { Text("Tambah kategori") },
             leadingIcon = { Icon(Icons.Default.Add, null) }
         )
+        if (cats.isNotEmpty()) {
+            AssistChip(
+                onClick = { manage = true },
+                label = { Text("Urus / padam") },
+                leadingIcon = { Icon(Icons.Default.Delete, null) }
+            )
+        }
     }
     if (cats.isEmpty()) {
         Text(
@@ -77,6 +85,28 @@ fun CategoryPicker(selected: String, onSelect: (String) -> Unit) {
         TextButton(onClick = { confirmDelete = true }) {
             Text("Padam kategori \"$selected\"", style = MaterialTheme.typography.bodySmall)
         }
+    }
+
+    if (manage) {
+        AlertDialog(
+            onDismissRequest = { manage = false },
+            title = { Text("Urus kategori") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(cats) { c ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(c, Modifier.weight(1f).padding(vertical = 10.dp))
+                            IconButton(onClick = {
+                                Saved.removeCategory(c)
+                                if (selected == c) onSelect("")
+                            }) { Icon(Icons.Default.Delete, "Padam $c", tint = MaterialTheme.colorScheme.error) }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { manage = false }) { Text("Siap") } }
+        )
     }
 
     if (showAdd) {

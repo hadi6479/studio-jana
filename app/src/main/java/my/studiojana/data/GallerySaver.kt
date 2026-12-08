@@ -23,13 +23,10 @@ object GallerySaver {
             ext.equals("png", true) -> "image/png"
             else -> "image/jpeg"
         }
-        val cat = item.options["category"]?.replace(Regex("[^A-Za-z0-9 _-]"), "")?.trim()?.replace(' ', '_')
-        val name = buildString {
-            append("StudioJana_")
-            if (!cat.isNullOrBlank()) append(cat).append('_')
-            append(System.currentTimeMillis())
-            append('.').append(ext)
-        }
+        val cat = item.options["category"]?.replace(Regex("[^A-Za-z0-9 _-]"), "")?.trim()?.replace(" ", "")
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US).format(java.util.Date())
+        val base = if (!cat.isNullOrBlank()) cat else if (item.isVideo) "Video" else "Gambar"
+        val name = "${base}_$stamp.$ext"
         val collection = if (item.isVideo) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         } else {
