@@ -38,14 +38,14 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
             "Mod",
             listOf(
                 "sfv" to "Setiap gambar = 1 video (maks 20)",
-                "i2v" to "Gabung gambar dalam 1 video (maks 4)"
+                "i2v" to "Gabung gambar dalam 1 video (maks 3)"
             ),
             vm.mode
         ) { vm.mode = it }
         RefImagesRow(vm, max = vm.maxImages)
-        if (vm.mode == "i2v" && vm.inputs.size > 4) {
+        if (vm.mode == "i2v" && vm.inputs.size > 3) {
             Text(
-                "Mod gabung hanya guna 4 gambar pertama.",
+                "Mod gabung hanya guna 3 gambar pertama.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )

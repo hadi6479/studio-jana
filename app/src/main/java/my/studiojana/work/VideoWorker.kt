@@ -74,6 +74,8 @@ class VideoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                     }
                     "failed", "cancelled" -> {
                         fail(id, st.optString("error").ifBlank { "Gagal di server (kredit dipulangkan)" })
+                        // job gagal di server -> Cuba lagi akan jana semula
+                        Library.update(id) { it.copy(jobId = null) }
                         return Result.success()
                     }
                     else -> {

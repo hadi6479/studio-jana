@@ -74,7 +74,8 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             autoBusy = true
             try {
-                val idea = prompt
+                // Jangan hantar semula templat/prompt penuh sebagai idea — hanya nota ringkas pengguna
+                val idea = if (forVideo && prompt.contains("she say:")) "" else prompt
                 prompt = withContext(Dispatchers.IO) {
                     GeminiApi.autoPrompt(inputs.map { File(it) }, forVideo, idea)
                 }
@@ -171,7 +172,7 @@ class VideoVM(app: Application) : BaseGenVM(app) {
         if (last.isNotBlank() && last in Saved.categories.value) category = last
     }
 
-    val maxImages: Int get() = if (mode == "sfv") 20 else 4
+    val maxImages: Int get() = if (mode == "sfv") 20 else 3
 
     /** Jumlah video yang akan dijana. */
     val total: Int get() = if (mode == "sfv") inputs.size * count else count
@@ -197,7 +198,7 @@ class VideoVM(app: Application) : BaseGenVM(app) {
             return
         }
         val extra = mapOf("mode" to mode, "resolution" to resolution, "category" to category)
-        val groups = if (mode == "sfv") inputs.map { listOf(it) } else listOf(inputs.take(4))
+        val groups = if (mode == "sfv") inputs.map { listOf(it) } else listOf(inputs.take(3))
         val n = if (promptMode == "random") {
             // Kocok prompt tersimpan dan agihkan secara bergilir supaya setiap video dapat prompt berbeza
             // (prompt hanya berulang bila video lebih banyak daripada prompt tersimpan).

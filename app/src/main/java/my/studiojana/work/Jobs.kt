@@ -52,7 +52,8 @@ object Jobs {
 
     fun retry(ctx: Context, item: MediaItem) {
         Library.update(item.id) {
-            it.copy(status = Status.QUEUED, jobId = null, error = null, progress = "Dalam giliran…")
+            // Kekalkan jobId: kalau video sudah dihantar, sambung semak (tiada caj berganda)
+            it.copy(status = Status.QUEUED, error = null, progress = "Dalam giliran…")
         }
         Library.get(item.id)?.let { enqueue(ctx, it) }
     }

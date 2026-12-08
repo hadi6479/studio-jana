@@ -36,8 +36,24 @@ object Prefs {
 
     /** Model untuk Auto Prompt (free tier Gemini). */
     var promptModel: String
-        get() = get("promptModel", "gemini-2.5-flash-lite")
+        get() = get("promptModel", DEFAULT_PROMPT_MODEL).let {
+            // model lama sudah ditutup Google
+            if (it == "gemini-2.5-flash-lite") DEFAULT_PROMPT_MODEL else it
+        }
         set(v) = set("promptModel", v)
+
+    const val DEFAULT_PROMPT_MODEL = "gemini-3.1-flash-lite"
+
+    const val DEFAULT_VIDEO_TEMPLATE =
+        "static camera tapi ada pergerakan sedikit seperti manusia merakam, dont change referance product, " +
+            "no change product referance, camera to product, dont change referance, she static stay, " +
+            "tiada bag kuning, tiada text, tiada penambahan object, babak fukus pada product di saat ke 6, " +
+            "tiada perubahan referance, agresive voice, fast talk, mimik muka excited, she say:"
+
+    /** Templat asas prompt video. Auto Prompt tambah dialog Bahasa Melayu selepasnya. */
+    var videoTemplate: String
+        get() = sp.getString("videoTemplate", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_VIDEO_TEMPLATE
+        set(v) = sp.edit().putString("videoTemplate", v.trim()).apply()
 
     /** Model untuk jana gambar (Nano Banana). Perlu paid tier. */
     var imageModel: String

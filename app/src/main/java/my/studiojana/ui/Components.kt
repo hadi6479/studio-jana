@@ -122,7 +122,7 @@ fun PromptBox(vm: BaseGenVM) {
         value = vm.prompt,
         onValueChange = { vm.prompt = it },
         modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp),
-        placeholder = { Text("Tulis prompt sendiri, atau tekan Auto Prompt (boleh tulis idea ringkas dulu)") },
+        placeholder = { Text("Tulis prompt sendiri, atau tekan Auto Prompt. Boleh tulis nota ringkas dulu (cth: harga RM29, beli 2 percuma 1)") },
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = { vm.autoPrompt() }, enabled = !vm.autoBusy) {

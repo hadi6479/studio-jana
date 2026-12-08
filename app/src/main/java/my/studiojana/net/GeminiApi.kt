@@ -63,13 +63,20 @@ object GeminiApi {
         return body
     }
 
-    /** Tulis prompt automatik berdasarkan gambar rujukan. */
+    /**
+     * Auto Prompt.
+     * Video: templat asas (Tetapan) + dialog promosi 15 saat dalam Bahasa Melayu yang ditulis AI.
+     * Gambar: prompt penuh untuk model gambar.
+     */
     fun autoPrompt(images: List<File>, forVideo: Boolean, idea: String): String {
         val instr = if (forVideo) {
-            "You write prompts for an image-to-video AI model. Look at the reference image(s) and write ONE " +
-                "vivid prompt for a short video that starts from them. Describe the subject's motion, camera " +
-                "movement, lighting, mood and sound. Keep the subject exactly as shown. Under 90 words. " +
-                "Output only the prompt, no quotes, no explanations."
+            "Anda penulis skrip video promosi TikTok Malaysia. Lihat gambar produk ini. " +
+                "Tulis SATU dialog promosi dalam Bahasa Melayu santai (gaya cakap orang Malaysia) yang " +
+                "diucapkan oleh seorang wanita dalam masa 15 saat — lebih kurang 35 hingga 45 patah perkataan. " +
+                "Nada agresif, cakap laju dan sangat teruja. Sebut jenis produk dan 2-3 kelebihan yang " +
+                "nampak dalam gambar, dan akhiri dengan ajakan beli sekarang. " +
+                "Tulis dialog sahaja: tiada tanda petik, tiada arahan babak, tiada emoji, tiada hashtag, " +
+                "tiada label seperti 'Dialog:'."
         } else {
             "You write prompts for an AI image model that uses the reference image(s). Write ONE detailed prompt " +
                 "for a new, high quality image based on them: scene, composition, lighting, style, mood. Keep " +
@@ -77,11 +84,15 @@ object GeminiApi {
         }
         val p = JSONArray()
         images.take(3).forEach { p.put(imagePart(it)) }
-        val text = if (idea.isNotBlank()) "$instr\nUser's idea (may be in Malay, follow it): $idea" else instr
+        val text = if (idea.isNotBlank()) {
+            if (forVideo) "$instr\nMaklumat tambahan daripada pengguna (ikut jika berkaitan, contoh harga/promo): $idea"
+            else "$instr\nUser's idea (may be in Malay, follow it): $idea"
+        } else instr
         p.put(JSONObject().put("text", text))
         val out = textOf(call(Prefs.promptModel, request(p))).trim()
+            .trim('"', '\u201C', '\u201D', ' ', '\n')
         if (out.isBlank()) throw ApiException(0, "Auto Prompt tiada jawapan, cuba lagi")
-        return out
+        return if (forVideo) "${Prefs.videoTemplate.trimEnd()} \"$out\"" else out
     }
 
     /** Jana satu gambar. Pulangkan (bytes, mimeType). */

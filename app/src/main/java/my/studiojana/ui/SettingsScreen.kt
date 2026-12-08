@@ -46,6 +46,7 @@ fun SettingsScreen() {
     var gemKey by remember { mutableStateOf(Prefs.geminiKey) }
     var promptModel by remember { mutableStateOf(Prefs.promptModel) }
     var imageModel by remember { mutableStateOf(Prefs.imageModel) }
+    var template by remember { mutableStateOf(Prefs.videoTemplate) }
     var testing by remember { mutableStateOf(false) }
 
     fun save() {
@@ -54,7 +55,8 @@ fun SettingsScreen() {
         Prefs.kzEmail = email
         Prefs.kzPassword = pw
         Prefs.geminiKey = gemKey
-        Prefs.promptModel = promptModel.ifBlank { "gemini-2.5-flash-lite" }
+        Prefs.promptModel = promptModel.ifBlank { Prefs.DEFAULT_PROMPT_MODEL }
+        Prefs.videoTemplate = template
         Prefs.imageModel = imageModel.ifBlank { "gemini-2.5-flash-image" }
     }
 
@@ -87,6 +89,21 @@ fun SettingsScreen() {
             visualTransformation = PasswordVisualTransformation()
         )
         OutlinedTextField(promptModel, { promptModel = it }, Modifier.fillMaxWidth(), label = { Text("Model Auto Prompt") }, singleLine = true)
+
+        HorizontalDivider()
+        SectionTitle("Templat Auto Prompt video")
+        Text(
+            "Teks asas ini diletak di depan setiap prompt video. Auto Prompt tambah dialog promosi " +
+                "15 saat dalam Bahasa Melayu selepasnya.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            template, { template = it }, Modifier.fillMaxWidth(),
+            label = { Text("Templat asas") }, minLines = 4
+        )
+        androidx.compose.material3.TextButton(onClick = { template = Prefs.DEFAULT_VIDEO_TEMPLATE }) {
+            Text("Set semula templat asal")
+        }
         OutlinedTextField(imageModel, { imageModel = it }, Modifier.fillMaxWidth(), label = { Text("Model gambar") }, singleLine = true)
 
         Row(verticalAlignment = Alignment.CenterVertically) {
