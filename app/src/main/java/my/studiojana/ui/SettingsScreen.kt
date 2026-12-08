@@ -1,0 +1,122 @@
+package my.studiojana.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import my.studiojana.data.Prefs
+import my.studiojana.net.KzApi
+
+@Composable
+fun SettingsScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var kzKey by remember { mutableStateOf(Prefs.kzApiKey) }
+    var email by remember { mutableStateOf(Prefs.kzEmail) }
+    var pw by remember { mutableStateOf(Prefs.kzPassword) }
+    var gemKey by remember { mutableStateOf(Prefs.geminiKey) }
+    var promptModel by remember { mutableStateOf(Prefs.promptModel) }
+    var imageModel by remember { mutableStateOf(Prefs.imageModel) }
+    var testing by remember { mutableStateOf(false) }
+
+    fun save() {
+        Prefs.kzApiKey = kzKey
+        if (email.trim() != Prefs.kzEmail || pw.trim() != Prefs.kzPassword) Prefs.kzToken = ""
+        Prefs.kzEmail = email
+        Prefs.kzPassword = pw
+        Prefs.geminiKey = gemKey
+        Prefs.promptModel = promptModel.ifBlank { "gemini-2.5-flash-lite" }
+        Prefs.imageModel = imageModel.ifBlank { "gemini-2.5-flash-image" }
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SectionTitle("KZMart (video Omni 1.2)")
+        Text(
+            "API key dari Developer Package KZMart. Email & kata laluan diperlukan untuk semak status dan muat turun video.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(kzKey, { kzKey = it }, Modifier.fillMaxWidth(), label = { Text("API key (kzm_live_…)") }, singleLine = true)
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email KZMart") }, singleLine = true)
+        OutlinedTextField(
+            pw, { pw = it }, Modifier.fillMaxWidth(),
+            label = { Text("Kata laluan KZMart") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation()
+        )
+
+        HorizontalDivider()
+        SectionTitle("Gemini (Auto Prompt & gambar)")
+        Text(
+            "Ambil key percuma di aistudio.google.com. Auto Prompt guna free tier. Jana gambar perlukan billing aktif.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            gemKey, { gemKey = it }, Modifier.fillMaxWidth(),
+            label = { Text("Gemini API key") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation()
+        )
+        OutlinedTextField(promptModel, { promptModel = it }, Modifier.fillMaxWidth(), label = { Text("Model Auto Prompt") }, singleLine = true)
+        OutlinedTextField(imageModel, { imageModel = it }, Modifier.fillMaxWidth(), label = { Text("Model gambar") }, singleLine = true)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = {
+                save()
+                Toast.makeText(ctx, "Tetapan disimpan", Toast.LENGTH_SHORT).show()
+            }) { Text("Simpan") }
+            Spacer(Modifier.width(12.dp))
+            OutlinedButton(enabled = !testing, onClick = {
+                save()
+                testing = true
+                scope.launch {
+                    val msg = try {
+                        withContext(Dispatchers.IO) { KzApi.login() }
+                        "Login KZMart berjaya ✅"
+                    } catch (e: Exception) {
+                        e.message ?: "Gagal"
+                    }
+                    testing = false
+                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                }
+            }) {
+                if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text("Uji login KZMart")
+            }
+        }
+        Text(
+            "Semua key disimpan dalam telefon ini sahaja.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}

@@ -1,0 +1,111 @@
+package my.studiojana.net
+
+import android.util.Base64
+import my.studiojana.data.Prefs
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** Gemini API: Auto Prompt (free tier) dan jana gambar (Nano Banana). */
+object GeminiApi {
+    private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
+    private val JSON = "application/json".toMediaType()
+
+    private fun call(model: String, body: JSONObject): JSONObject {
+        val key = Prefs.geminiKey
+        if (key.isBlank()) throw ApiException(0, "Isi Gemini API key dalam Tetapan")
+        val req = Request.Builder()
+            .url("$BASE$model:generateContent")
+            .header("x-goog-api-key", key)
+            .post(body.toString().toRequestBody(JSON))
+            .build()
+        KzApi.http.newCall(req).execute().use { r ->
+            val s = r.body?.string().orEmpty()
+            if (!r.isSuccessful) {
+                val msg = try {
+                    JSONObject(s).getJSONObject("error").getString("message")
+                } catch (e: Exception) {
+                    s.take(200)
+                }
+                throw ApiException(r.code, "Gemini (${r.code}): $msg")
+            }
+            return JSONObject(s)
+        }
+    }
+
+    private fun imagePart(f: File): JSONObject = JSONObject().put(
+        "inlineData",
+        JSONObject()
+            .put("mimeType", "image/jpeg")
+            .put("data", Base64.encodeToString(f.readBytes(), Base64.NO_WRAP))
+    )
+
+    private fun parts(res: JSONObject): JSONArray? =
+        res.optJSONArray("candidates")?.optJSONObject(0)
+            ?.optJSONObject("content")?.optJSONArray("parts")
+
+    private fun textOf(res: JSONObject): String {
+        val p = parts(res) ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until p.length()) sb.append(p.optJSONObject(i)?.optString("text").orEmpty())
+        return sb.toString()
+    }
+
+    private fun request(parts: JSONArray, genConfig: JSONObject? = null): JSONObject {
+        val body = JSONObject().put(
+            "contents",
+            JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+        )
+        if (genConfig != null) body.put("generationConfig", genConfig)
+        return body
+    }
+
+    /** Tulis prompt automatik berdasarkan gambar rujukan. */
+    fun autoPrompt(images: List<File>, forVideo: Boolean, idea: String): String {
+        val instr = if (forVideo) {
+            "You write prompts for an image-to-video AI model. Look at the reference image(s) and write ONE " +
+                "vivid prompt for a short video that starts from them. Describe the subject's motion, camera " +
+                "movement, lighting, mood and sound. Keep the subject exactly as shown. Under 90 words. " +
+                "Output only the prompt, no quotes, no explanations."
+        } else {
+            "You write prompts for an AI image model that uses the reference image(s). Write ONE detailed prompt " +
+                "for a new, high quality image based on them: scene, composition, lighting, style, mood. Keep " +
+                "the main subject consistent. Under 80 words. Output only the prompt, no quotes, no explanations."
+        }
+        val p = JSONArray()
+        images.take(3).forEach { p.put(imagePart(it)) }
+        val text = if (idea.isNotBlank()) "$instr\nUser's idea (may be in Malay, follow it): $idea" else instr
+        p.put(JSONObject().put("text", text))
+        val out = textOf(call(Prefs.promptModel, request(p))).trim()
+        if (out.isBlank()) throw ApiException(0, "Auto Prompt tiada jawapan, cuba lagi")
+        return out
+    }
+
+    /** Jana satu gambar. Pulangkan (bytes, mimeType). */
+    fun generateImage(prompt: String, images: List<File>, ratio: String): Pair<ByteArray, String> {
+        val p = JSONArray()
+        images.take(3).forEach { p.put(imagePart(it)) }
+        p.put(JSONObject().put("text", prompt))
+        val cfg = JSONObject()
+            .put("responseModalities", JSONArray().put("TEXT").put("IMAGE"))
+            .put("imageConfig", JSONObject().put("aspectRatio", ratio))
+        val res = call(Prefs.imageModel, request(p, cfg))
+        val arr = parts(res)
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val part = arr.optJSONObject(i) ?: continue
+                val data = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data") ?: continue
+                val b64 = data.optString("data")
+                if (b64.isNotBlank()) {
+                    val mime = data.optString("mimeType", data.optString("mime_type", "image/png"))
+                    return Base64.decode(b64, Base64.DEFAULT) to mime
+                }
+            }
+        }
+        val reason = res.optJSONArray("candidates")?.optJSONObject(0)?.optString("finishReason").orEmpty()
+        throw ApiException(0, "Tiada gambar dipulangkan. ${textOf(res).take(120)} $reason".trim())
+    }
+}

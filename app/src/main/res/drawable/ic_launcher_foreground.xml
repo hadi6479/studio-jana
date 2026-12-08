@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- bingkai -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:pathData="M34,36 h40 a6,6 0 0 1 6,6 v24 a6,6 0 0 1 -6,6 h-40 a6,6 0 0 1 -6,-6 v-24 a6,6 0 0 1 6,-6 z" />
+    <!-- butang main -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48,45 L64,54 L48,63 Z" />
+    <!-- kilauan AI -->
+    <path
+        android:fillColor="#FFD54F"
+        android:pathData="M78,26 L80.5,32.5 L87,35 L80.5,37.5 L78,44 L75.5,37.5 L69,35 L75.5,32.5 Z" />
+</vector>
