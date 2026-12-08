@@ -68,7 +68,7 @@ fun StepCard(step: Int, title: String, content: @Composable ColumnScope.() -> Un
             Box(
                 Modifier.size(28.dp).clip(CircleShape).background(Brand.gradient),
                 contentAlignment = Alignment.Center
-            ) { Text("$step", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+            ) { Text(if (step == 0) "★" else "$step", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
             Spacer(Modifier.width(10.dp))
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }

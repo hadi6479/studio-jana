@@ -2,7 +2,10 @@ package my.studiojana
 
 import android.Manifest
 import android.os.Build
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -34,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import my.studiojana.data.Library
+import my.studiojana.data.SharedInbox
 import my.studiojana.ui.AppTheme
 import my.studiojana.ui.GalleryScreen
 import my.studiojana.ui.ImageScreen
@@ -44,7 +48,26 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handleShare(intent)
         setContent { AppTheme { MainScreen() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    /** Ambil gambar yang dikongsi dari app lain. */
+    private fun handleShare(intent: Intent?) {
+        if (intent == null) return
+        val uris: List<Uri> = when (intent.action) {
+            Intent.ACTION_SEND ->
+                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }
+        SharedInbox.put(uris)
     }
 }
 
@@ -54,6 +77,9 @@ fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val items by Library.items.collectAsStateWithLifecycle()
     val active = items.count { it.isActive }
+    val shared by SharedInbox.uris.collectAsStateWithLifecycle()
+    // Gambar dikongsi dari app lain -> terus ke skrin Video
+    LaunchedEffect(shared) { if (shared.isNotEmpty()) tab = 0 }
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {

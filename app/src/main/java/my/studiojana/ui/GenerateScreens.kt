@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import my.studiojana.data.Prefs
 import my.studiojana.data.Saved
+import my.studiojana.data.SharedInbox
 import java.util.Locale
 
 private fun rm(v: Double) = "RM" + String.format(Locale.US, "%.2f", v)
@@ -30,6 +31,14 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
     // Auto simpan draf prompt setiap kali berubah
     LaunchedEffect(vm.prompt) { Saved.draftVideoPrompt = vm.prompt }
     val savedPrompts by Saved.prompts.collectAsStateWithLifecycle()
+    val shared by SharedInbox.uris.collectAsStateWithLifecycle()
+    LaunchedEffect(shared) {
+        if (shared.isNotEmpty()) {
+            vm.addImages(shared, vm.maxImages)
+            vm.message = "${minOf(shared.size, vm.maxImages)} gambar diterima. Pilih kategori & prompt, kemudian Jana."
+            SharedInbox.clear()
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -51,6 +60,7 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
                 vm.mode
             ) { vm.mode = it }
             RefImagesRow(vm, max = vm.maxImages)
+            FlowHint()
             if (vm.mode == "i2v" && vm.inputs.size > 3) {
                 Text(
                     "Mod gabung hanya guna 3 gambar pertama.",
@@ -151,6 +161,16 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
     ) {
         HeroBanner("🖼️", "Jana Gambar AI", "Nano Banana · 1 hingga 4 gambar sekali jana")
 
+        StepCard(0, "Percuma: jana dalam Google Flow") {
+            Text(
+                "Jana gambar dalam Flow guna akaun kau (percuma), kemudian tekan Share pada gambar " +
+                    "dan pilih \"Jana video (Studio Jana)\". Gambar terus masuk ke skrin Video.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OpenFlowButton()
+        }
+
         StepCard(1, "Gambar rujukan") {
             RefImagesRow(vm, max = 3)
         }
@@ -190,4 +210,33 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
         Spacer(Modifier.height(8.dp))
     }
     MessageToast(vm)
+}
+
+private const val FLOW_URL = "https://labs.google/fx/tools/flow"
+
+@Composable
+fun OpenFlowButton() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.material3.OutlinedButton(
+        onClick = {
+            try {
+                ctx.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(FLOW_URL))
+                )
+            } catch (e: Exception) {
+                android.widget.Toast.makeText(ctx, "Tiada browser untuk buka Flow", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        },
+        modifier = Modifier.padding(top = 2.dp)
+    ) { Text("🌐 Buka Google Flow") }
+}
+
+@Composable
+private fun FlowHint() {
+    Text(
+        "Tip: jana gambar percuma dalam Flow, kemudian Share → \"Jana video (Studio Jana)\".",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    OpenFlowButton()
 }
