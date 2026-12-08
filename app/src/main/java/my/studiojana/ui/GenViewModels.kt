@@ -102,7 +102,13 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
      * Cipta item dan hantar ke latar belakang.
      * groups = senarai set gambar; setiap set dijana [perGroup] kali.
      */
-    protected fun submit(kind: String, groups: List<List<String>>, perGroup: Int, extra: Map<String, String>): Int {
+    protected fun submit(
+        kind: String,
+        groups: List<List<String>>,
+        perGroup: Int,
+        extra: Map<String, String>,
+        promptFor: (Int) -> String = { prompt.trim() },
+    ): Int {
         val batch = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
         val items = mutableListOf<MediaItem>()
@@ -112,7 +118,7 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
                     id = UUID.randomUUID().toString(),
                     kind = kind,
                     status = Status.QUEUED,
-                    prompt = prompt.trim(),
+                    prompt = promptFor(items.size),
                     createdAt = now + items.size,
                     inputs = files,
                     options = extra + mapOf("ratio" to ratio, "batch" to batch),
@@ -156,6 +162,9 @@ class VideoVM(app: Application) : BaseGenVM(app) {
     var resolution by mutableStateOf("720")
     var category by mutableStateOf("")
 
+    /** single = satu prompt untuk semua; random = setiap video ambil prompt rawak dari prompt tersimpan */
+    var promptMode by mutableStateOf("single")
+
     init {
         prompt = Saved.draftVideoPrompt
         val last = Saved.lastCategory
@@ -171,7 +180,9 @@ class VideoVM(app: Application) : BaseGenVM(app) {
         get() = when {
             category.isBlank() -> "Pilih atau tambah kategori dulu"
             inputs.isEmpty() -> "Tambah sekurang-kurangnya 1 gambar"
-            prompt.trim().length < 3 -> "Tulis prompt atau tekan Auto Prompt"
+            promptMode == "random" && Saved.prompts.value.isEmpty() ->
+                "Belum ada prompt tersimpan untuk dirawak. Simpan beberapa prompt dulu"
+            promptMode == "single" && prompt.trim().length < 3 -> "Tulis prompt atau tekan Auto Prompt"
             else -> null
         }
 
@@ -187,9 +198,17 @@ class VideoVM(app: Application) : BaseGenVM(app) {
         }
         val extra = mapOf("mode" to mode, "resolution" to resolution, "category" to category)
         val groups = if (mode == "sfv") inputs.map { listOf(it) } else listOf(inputs.take(4))
-        Saved.savePrompt(prompt)
-        val n = submit(Kind.VIDEO, groups, count, extra)
-        message = "$n video [$category] sedang dijana di latar belakang. Lihat di Galeri."
+        val n = if (promptMode == "random") {
+            // Kocok prompt tersimpan dan agihkan secara bergilir supaya setiap video dapat prompt berbeza
+            // (prompt hanya berulang bila video lebih banyak daripada prompt tersimpan).
+            val pool = Saved.prompts.value.shuffled()
+            submit(Kind.VIDEO, groups, count, extra + ("promptMode" to "random")) { i -> pool[i % pool.size] }
+        } else {
+            Saved.savePrompt(prompt)
+            submit(Kind.VIDEO, groups, count, extra)
+        }
+        val how = if (promptMode == "random") "prompt rawak" else "satu prompt"
+        message = "$n video [$category] ($how) sedang dijana di latar belakang. Lihat di Galeri."
     }
 }
 

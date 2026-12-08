@@ -13,8 +13,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import my.studiojana.data.Saved
 import java.util.Locale
@@ -49,7 +51,32 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
             )
         }
 
-        SectionTitle("3. Prompt (sama untuk semua gambar)")
+        SectionTitle("3. Prompt")
+        val savedPrompts by Saved.prompts.collectAsStateWithLifecycle()
+        ChoiceRow(
+            "Cara prompt",
+            listOf(
+                "single" to "Satu prompt untuk semua",
+                "random" to "Random dari prompt tersimpan (${savedPrompts.size})"
+            ),
+            vm.promptMode
+        ) { vm.promptMode = it }
+        if (vm.promptMode == "random") {
+            Text(
+                "Setiap video akan guna prompt berbeza yang dipilih secara rawak dari ${savedPrompts.size} " +
+                    "prompt tersimpan, jadi hasilnya berlainan. Tulis prompt baharu di bawah dan tekan " +
+                    "\"Simpan prompt\" untuk tambah ke senarai.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (savedPrompts.size in 1 until vm.total) {
+                Text(
+                    "Nota: ${vm.total} video tapi cuma ${savedPrompts.size} prompt — ada prompt yang akan berulang.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
         PromptBox(vm)
         SavedPromptsBar(vm.prompt) { vm.prompt = it }
 
@@ -73,7 +100,10 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
             enabled = missing == null,
             modifier = Modifier.fillMaxWidth().height(52.dp)
         ) {
-            Text(if (vm.category.isBlank()) "Pilih kategori dulu" else "Jana ${vm.total} video · ${vm.category}")
+            Text(
+                if (vm.category.isBlank()) "Pilih kategori dulu"
+                else "Jana ${vm.total} video · ${vm.category}" + if (vm.promptMode == "random") " · rawak" else ""
+            )
         }
         if (missing != null) {
             Text(missing, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
