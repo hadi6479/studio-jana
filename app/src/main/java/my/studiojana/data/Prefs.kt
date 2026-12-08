@@ -50,6 +50,11 @@ object Prefs {
             "tiada bag kuning, tiada text, tiada penambahan object, babak fukus pada product di saat ke 6, " +
             "tiada perubahan referance, agresive voice, fast talk, mimik muka excited, she say:"
 
+    /** Buang watermark automatik selepas muat turun (0 = tutup). Peratus potongan bucu kanan bawah. */
+    var watermarkCrop: Int
+        get() = sp.getInt("watermarkCrop", 8)
+        set(v) = sp.edit().putInt("watermarkCrop", v).apply()
+
     /** Gaya Auto Prompt video terakhir dipilih: hard, problem, santai, cerita */
     var promptStyle: String
         get() = get("promptStyle", "hard")

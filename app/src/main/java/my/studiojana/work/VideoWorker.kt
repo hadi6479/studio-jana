@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import my.studiojana.data.Library
+import my.studiojana.data.Prefs
 import my.studiojana.data.Status
 import my.studiojana.net.ApiException
 import my.studiojana.net.KzApi
@@ -65,6 +66,11 @@ class VideoWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                         if (Library.get(id) == null) {
                             dest.delete()
                             return Result.success()
+                        }
+                        val crop = Prefs.watermarkCrop
+                        if (crop > 0) {
+                            Library.update(id) { it.copy(progress = "Membuang watermark…") }
+                            WatermarkCleaner.clean(applicationContext, dest, crop)
                         }
                         Library.update(id) {
                             it.copy(status = Status.DONE, filePath = dest.absolutePath, progress = null, error = null)

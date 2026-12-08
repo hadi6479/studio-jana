@@ -47,6 +47,7 @@ fun SettingsScreen() {
     var promptModel by remember { mutableStateOf(Prefs.promptModel) }
     var imageModel by remember { mutableStateOf(Prefs.imageModel) }
     var template by remember { mutableStateOf(Prefs.videoTemplate) }
+    var wmCrop by remember { mutableStateOf(Prefs.watermarkCrop) }
     var testing by remember { mutableStateOf(false) }
 
     fun save() {
@@ -57,6 +58,7 @@ fun SettingsScreen() {
         Prefs.geminiKey = gemKey
         Prefs.promptModel = promptModel.ifBlank { Prefs.DEFAULT_PROMPT_MODEL }
         Prefs.videoTemplate = template
+        Prefs.watermarkCrop = wmCrop
         Prefs.imageModel = imageModel.ifBlank { "gemini-2.5-flash-image" }
     }
 
@@ -89,6 +91,19 @@ fun SettingsScreen() {
             visualTransformation = PasswordVisualTransformation()
         )
         OutlinedTextField(promptModel, { promptModel = it }, Modifier.fillMaxWidth(), label = { Text("Model Auto Prompt") }, singleLine = true)
+
+        HorizontalDivider()
+        SectionTitle("Buang watermark video")
+        Text(
+            "Selepas video dimuat turun, app potong sedikit bucu kanan bawah (tempat logo) dan besarkan " +
+                "semula ke saiz asal. Kalau logo masih nampak, naikkan peratus.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        ChoiceRow(
+            "Potongan",
+            listOf("0" to "Tutup", "6" to "6%", "8" to "8%", "10" to "10%", "12" to "12%", "15" to "15%"),
+            wmCrop.toString()
+        ) { wmCrop = it.toInt() }
 
         HorizontalDivider()
         SectionTitle("Templat Auto Prompt video")
