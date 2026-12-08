@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Switch
@@ -56,6 +60,10 @@ fun SettingsScreen() {
     var stickerText by remember { mutableStateOf(Prefs.stickerText) }
     var stickerPos by remember { mutableStateOf(Prefs.stickerPos) }
     var up1080 by remember { mutableStateOf(Prefs.upscale1080) }
+    var stShape by remember { mutableStateOf(Prefs.stickerShape) }
+    var stSize by remember { mutableStateOf(Prefs.stickerSize) }
+    var offX by remember { mutableStateOf(Prefs.stickerOffX) }
+    var offY by remember { mutableStateOf(Prefs.stickerOffY) }
     var testing by remember { mutableStateOf(false) }
 
     fun save() {
@@ -71,6 +79,10 @@ fun SettingsScreen() {
         Prefs.stickerText = stickerText.ifBlank { "PROMO" }
         Prefs.stickerPos = stickerPos
         Prefs.upscale1080 = up1080
+        Prefs.stickerShape = stShape
+        Prefs.stickerSize = stSize
+        Prefs.stickerOffX = offX
+        Prefs.stickerOffY = offY
         Prefs.imageModel = imageModel.ifBlank { "gemini-2.5-flash-image" }
     }
 
@@ -128,20 +140,71 @@ fun SettingsScreen() {
             ) { wmCrop = it.toInt() }
         }
         if (wmMode == "sticker" || wmMode == "both") {
+            ChoiceRow(
+                "Bentuk sticker",
+                listOf("round" to "Bulat bergerigi", "box" to "Kotak"),
+                stShape
+            ) { stShape = it }
             OutlinedTextField(
                 stickerText, { stickerText = it.take(20) }, Modifier.fillMaxWidth(),
                 label = { Text("Tulisan sticker") }, singleLine = true
             )
             ChoiceRow(
+                "Saiz",
+                listOf(10, 12, 14, 16, 18, 22).map { "$it" to "$it%" },
+                stSize.toString()
+            ) { stSize = it.toInt() }
+            ChoiceRow(
                 "Kedudukan",
                 listOf("br" to "Kanan bawah", "bl" to "Kiri bawah", "tr" to "Kanan atas", "tl" to "Kiri atas"),
                 stickerPos
-            ) { stickerPos = it }
-            val preview = remember(stickerText) {
-                my.studiojana.work.VideoPost.stickerBitmap(stickerText, 1080).asImageBitmap()
+            ) { stickerPos = it; offX = 0; offY = 0 }
+
+            Text("Laras kedudukan (1% setiap tekan)", style = MaterialTheme.typography.labelLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { offY -= 1 }) { Text("⬆") }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(onClick = { offY += 1 }) { Text("⬇") }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(onClick = { offX -= 1 }) { Text("⬅") }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(onClick = { offX += 1 }) { Text("➡") }
             }
-            Text("Pratonton sticker:", style = MaterialTheme.typography.labelLarge)
-            Image(bitmap = preview, contentDescription = null, modifier = Modifier.height(44.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "X: ${if (offX > 0) "+" else ""}$offX%  ·  Y: ${if (offY > 0) "+" else ""}$offY%",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                androidx.compose.material3.TextButton(onClick = { offX = 0; offY = 0 }) { Text("Set semula") }
+            }
+
+            // Pratonton dalam bingkai 9:16
+            Text("Pratonton (bingkai 9:16):", style = MaterialTheme.typography.labelLarge)
+            val preview = remember(stickerText, stShape, stSize) {
+                my.studiojana.work.VideoPost.stickerBitmap(stickerText, 1080, stShape, stSize).asImageBitmap()
+            }
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier
+                    .width(180.dp)
+                    .aspectRatio(9f / 16f)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xFF3A3F55))
+            ) {
+                val (bx, by) = my.studiojana.work.VideoPost.baseCenter(stickerPos)
+                val fx = (bx + offX / 100f).coerceIn(0f, 1f)
+                val fy = (by + offY / 100f).coerceIn(0f, 1f)
+                val scale = maxWidth / 1080f
+                val pw = preview.width * scale
+                val ph = preview.height * scale
+                Image(
+                    bitmap = preview,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(pw, ph)
+                        .offset(x = maxWidth * fx - pw / 2, y = maxHeight * fy - ph / 2)
+                )
+            }
         }
         Text(
             "Tekan Simpan. Tetapan ini digunakan untuk video yang siap selepas ini.",

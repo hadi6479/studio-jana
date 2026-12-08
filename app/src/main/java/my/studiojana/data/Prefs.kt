@@ -69,6 +69,25 @@ object Prefs {
         get() = get("stickerPos", "br")
         set(v) = set("stickerPos", v)
 
+    /** Bentuk sticker: round (bulat bergerigi) atau box (kotak) */
+    var stickerShape: String
+        get() = get("stickerShape", "round")
+        set(v) = set("stickerShape", v)
+
+    /** Saiz sticker (% lebar video) */
+    var stickerSize: Int
+        get() = sp.getInt("stickerSize", 14)
+        set(v) = sp.edit().putInt("stickerSize", v).apply()
+
+    /** Laras kedudukan (% lebar/tinggi), +X ke kanan, +Y ke bawah */
+    var stickerOffX: Int
+        get() = sp.getInt("stickerOffX", 0)
+        set(v) = sp.edit().putInt("stickerOffX", v).apply()
+
+    var stickerOffY: Int
+        get() = sp.getInt("stickerOffY", 0)
+        set(v) = sp.edit().putInt("stickerOffY", v).apply()
+
     /** Besarkan video ke 1080p selepas siap */
     var upscale1080: Boolean
         get() = sp.getBoolean("upscale1080", true)

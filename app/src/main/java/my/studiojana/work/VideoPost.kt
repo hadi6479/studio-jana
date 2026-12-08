@@ -48,6 +48,10 @@ object VideoPost {
         val text: String,
         val pos: String,        // br, bl, tr, tl
         val to1080: Boolean,
+        val shape: String = "round",
+        val size: Int = 14,     // % lebar video
+        val offX: Int = 0,      // % lebar, + ke kanan
+        val offY: Int = 0,      // % tinggi, + ke bawah
     )
 
     fun fromPrefs(): Opts {
@@ -58,13 +62,67 @@ object VideoPost {
             text = Prefs.stickerText,
             pos = Prefs.stickerPos,
             to1080 = Prefs.upscale1080,
+            shape = Prefs.stickerShape,
+            size = Prefs.stickerSize,
+            offX = Prefs.stickerOffX,
+            offY = Prefs.stickerOffY,
         )
     }
 
-    /** Lukis sticker: kotak merah bucu bulat, tulisan putih tebal. */
-    fun stickerBitmap(text: String, frameWidth: Int): Bitmap {
+    /** Titik tengah lalai sticker (pecahan lebar/tinggi dari kiri/atas) ikut kedudukan. */
+    fun baseCenter(pos: String): Pair<Float, Float> = when (pos) {
+        "bl" -> 0.16f to 0.895f
+        "tr" -> 0.84f to 0.10f
+        "tl" -> 0.16f to 0.10f
+        else -> 0.84f to 0.895f // kanan bawah — tutup logo
+    }
+
+    /** Lukis sticker ikut bentuk. frameWidth = lebar video (px). */
+    fun stickerBitmap(text: String, frameWidth: Int, shape: String = "round", sizePct: Int = 14): Bitmap =
+        if (shape == "box") boxSticker(text, frameWidth, sizePct) else roundSticker(text, frameWidth, sizePct)
+
+    /** Bulat bergerigi merah, tulisan putih condong. */
+    private fun roundSticker(text: String, frameWidth: Int, sizePct: Int): Bitmap {
         val label = text.ifBlank { "PROMO" }
-        val ts = frameWidth * 0.058f
+        val d = (frameWidth * sizePct.coerceIn(6, 40) / 100f).roundToInt().coerceAtLeast(16)
+        val bmp = Bitmap.createBitmap(d, d, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val cx = d / 2f
+        val outer = d * 0.49f
+        val inner = d * 0.41f
+        val points = 18
+        val path = android.graphics.Path()
+        for (i in 0 until points * 2) {
+            val a = Math.PI * i / points - Math.PI / 2
+            val r = if (i % 2 == 0) outer else inner
+            val x = (cx + r * Math.cos(a)).toFloat()
+            val y = (cx + r * Math.sin(a)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E8102A") }
+        c.drawPath(path, fill)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = d * 0.2f
+        }
+        // muatkan tulisan dalam ~78% diameter
+        val w0 = paint.measureText(label)
+        if (w0 > 0) paint.textSize = (paint.textSize * (d * 0.74f / w0)).coerceAtMost(d * 0.26f)
+        val fm = paint.fontMetrics
+        val tw = paint.measureText(label)
+        c.save()
+        c.rotate(-20f, cx, cx)
+        c.drawText(label, cx - tw / 2f, cx - (fm.ascent + fm.descent) / 2f, paint)
+        c.restore()
+        return bmp
+    }
+
+    /** Kotak merah bucu bulat, tulisan putih tebal. */
+    private fun boxSticker(text: String, frameWidth: Int, sizePct: Int): Bitmap {
+        val label = text.ifBlank { "PROMO" }
+        val ts = frameWidth * 0.058f * (sizePct.coerceIn(6, 40) / 14f)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textSize = ts
@@ -110,17 +168,14 @@ object VideoPost {
         }
         effects += Presentation.createForWidthAndHeight(tw, th, Presentation.LAYOUT_SCALE_TO_FIT)
         if (o.sticker) {
-            val bmp = stickerBitmap(o.text, tw)
-            val mx = 0.92f
-            val (bg, ov) = when (o.pos) {
-                "bl" -> (-mx to -mx) to (-1f to -1f)
-                "tr" -> (mx to mx) to (1f to 1f)
-                "tl" -> (-mx to mx) to (-1f to 1f)
-                else -> (mx to -mx) to (1f to -1f) // kanan bawah (tutup logo)
-            }
+            val bmp = stickerBitmap(o.text, tw, o.shape, o.size)
+            val (bx, by) = baseCenter(o.pos)
+            val fx = (bx + o.offX / 100f).coerceIn(0f, 1f)
+            val fy = (by + o.offY / 100f).coerceIn(0f, 1f)
             val settings = OverlaySettings.Builder()
-                .setBackgroundFrameAnchor(bg.first, bg.second)
-                .setOverlayFrameAnchor(ov.first, ov.second)
+                // titik tengah sticker diletak pada (fx, fy) dalam frame
+                .setBackgroundFrameAnchor(fx * 2f - 1f, 1f - fy * 2f)
+                .setOverlayFrameAnchor(0f, 0f)
                 .build()
             val overlay: TextureOverlay = BitmapOverlay.createStaticBitmapOverlay(bmp, settings)
             effects += OverlayEffect(ImmutableList.of(overlay))
