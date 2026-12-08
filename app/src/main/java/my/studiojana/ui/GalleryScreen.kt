@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
@@ -45,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,6 +65,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import my.studiojana.data.GallerySaver
 import my.studiojana.data.Kind
 import my.studiojana.data.MediaItem
 import my.studiojana.data.Status
@@ -78,6 +85,24 @@ fun GalleryScreen(all: List<MediaItem>) {
     val cats = all.mapNotNull { it.options["category"] }.filter { it.isNotBlank() }.distinct().sorted()
     var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<MediaItem?>(null) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+
+    fun saveAll(targets: List<MediaItem>) {
+        if (targets.isEmpty() || saving) return
+        saving = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { targets.count { GallerySaver.save(ctx, it) } }
+            saving = false
+            val fail = targets.size - ok
+            val msg = when {
+                fail == 0 && ok == 1 -> "Disimpan ke galeri telefon (folder Studio Jana) ✅"
+                fail == 0 -> "$ok fail disimpan ke galeri telefon ✅"
+                else -> "$ok disimpan, $fail gagal"
+            }
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+        }
+    }
 
     val list = all
         .filter { filter == "all" || it.kind == filter }
@@ -104,6 +129,17 @@ fun GalleryScreen(all: List<MediaItem>) {
                 }
             }
         }
+        val unsaved = list.filter { it.status == Status.DONE && it.options["saved"] != "1" }
+        if (unsaved.isNotEmpty()) {
+            TextButton(
+                onClick = { saveAll(unsaved) },
+                enabled = !saving,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            ) {
+                if (saving) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(if (saving) "  Menyimpan…" else "⬇  Simpan semua ke galeri telefon (${unsaved.size})")
+            }
+        }
         if (list.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Text(
@@ -125,7 +161,8 @@ fun GalleryScreen(all: List<MediaItem>) {
                         item = item,
                         onOpen = { if (item.status == Status.DONE) viewingId = item.id },
                         onDelete = { toDelete = item },
-                        onRetry = { Jobs.retry(ctx, item) }
+                        onRetry = { Jobs.retry(ctx, item) },
+                        onSave = { saveAll(listOf(item)) }
                     )
                 }
             }
@@ -134,7 +171,12 @@ fun GalleryScreen(all: List<MediaItem>) {
 
     val viewing = all.firstOrNull { it.id == viewingId }
     if (viewing != null) {
-        Viewer(viewing, onClose = { viewingId = null }, onDelete = { toDelete = viewing })
+        Viewer(
+            viewing,
+            onClose = { viewingId = null },
+            onDelete = { toDelete = viewing },
+            onSave = { saveAll(listOf(viewing)) }
+        )
     }
 
     toDelete?.let { item ->
@@ -160,7 +202,13 @@ fun GalleryScreen(all: List<MediaItem>) {
 }
 
 @Composable
-private fun MediaCard(item: MediaItem, onOpen: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit) {
+private fun MediaCard(
+    item: MediaItem,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onRetry: () -> Unit,
+    onSave: () -> Unit,
+) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).background(Color(0xFF1E1E24))) {
             when {
@@ -237,13 +285,22 @@ private fun MediaCard(item: MediaItem, onOpen: () -> Unit, onDelete: () -> Unit,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (item.status == Status.DONE) {
+                IconButton(onClick = onSave) {
+                    if (item.options["saved"] == "1") {
+                        Icon(Icons.Default.Check, "Sudah disimpan", tint = Brand.Cyan)
+                    } else {
+                        Text("⬇", style = MaterialTheme.typography.titleLarge, color = Brand.Cyan)
+                    }
+                }
+            }
             IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Padam") }
         }
     }
 }
 
 @Composable
-private fun Viewer(item: MediaItem, onClose: () -> Unit, onDelete: () -> Unit) {
+private fun Viewer(item: MediaItem, onClose: () -> Unit, onDelete: () -> Unit, onSave: () -> Unit) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val path = item.filePath ?: return
@@ -289,6 +346,12 @@ private fun Viewer(item: MediaItem, onClose: () -> Unit, onDelete: () -> Unit) {
                     Modifier.fillMaxWidth().padding(8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
+                    TextButton(onClick = onSave) {
+                        Text(
+                            if (item.options["saved"] == "1") "✓ Disimpan" else "⬇ Simpan",
+                            color = Brand.Cyan
+                        )
+                    }
                     TextButton(onClick = { share(ctx, item) }) {
                         Icon(Icons.Default.Share, null, tint = Color.White)
                         Text(" Kongsi", color = Color.White)
@@ -298,8 +361,7 @@ private fun Viewer(item: MediaItem, onClose: () -> Unit, onDelete: () -> Unit) {
                         Text(" Padam", color = Color(0xFFFF8A80))
                     }
                     TextButton(onClick = onClose) {
-                        Icon(Icons.Default.Close, null, tint = Color.White)
-                        Text(" Tutup", color = Color.White)
+                        Icon(Icons.Default.Close, "Tutup", tint = Color.White)
                     }
                 }
             }
