@@ -194,15 +194,18 @@ fun SettingsScreen() {
                 val (bx, by) = my.studiojana.work.VideoPost.baseCenter(stickerPos)
                 val fx = (bx + offX / 100f).coerceIn(0f, 1f)
                 val fy = (by + offY / 100f).coerceIn(0f, 1f)
-                val scale = maxWidth / 1080f
-                val pw = preview.width * scale
-                val ph = preview.height * scale
+                val scale = maxWidth.value / 1080f
+                val pw = (preview.width * scale).dp
+                val ph = (preview.height * scale).dp
                 Image(
                     bitmap = preview,
                     contentDescription = null,
                     modifier = Modifier
                         .size(pw, ph)
-                        .offset(x = maxWidth * fx - pw / 2, y = maxHeight * fy - ph / 2)
+                        .offset(
+                            x = (maxWidth.value * fx - pw.value / 2f).dp,
+                            y = (maxHeight.value * fy - ph.value / 2f).dp
+                        )
                 )
             }
         }
