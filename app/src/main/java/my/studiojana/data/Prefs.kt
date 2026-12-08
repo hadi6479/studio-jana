@@ -50,6 +50,11 @@ object Prefs {
             "tiada bag kuning, tiada text, tiada penambahan object, babak fukus pada product di saat ke 6, " +
             "tiada perubahan referance, agresive voice, fast talk, mimik muka excited, she say:"
 
+    /** Gaya Auto Prompt video terakhir dipilih: hard, problem, santai, cerita */
+    var promptStyle: String
+        get() = get("promptStyle", "hard")
+        set(v) = set("promptStyle", v)
+
     /** Templat asas prompt video. Auto Prompt tambah dialog Bahasa Melayu selepasnya. */
     var videoTemplate: String
         get() = sp.getString("videoTemplate", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_VIDEO_TEMPLATE

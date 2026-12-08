@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import my.studiojana.data.Prefs
 import my.studiojana.data.Saved
 import java.util.Locale
 
@@ -82,6 +83,19 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+            }
+            ChoiceRow(
+                "Gaya Auto Prompt",
+                listOf(
+                    "hard" to "🔥 Hard sell",
+                    "problem" to "🎯 Hook + masalah/penyelesaian",
+                    "santai" to "😊 Santai",
+                    "cerita" to "📖 Cerita produk"
+                ),
+                vm.promptStyle
+            ) {
+                vm.promptStyle = it
+                Prefs.promptStyle = it
             }
             PromptBox(vm)
             SavedPromptsBar(vm.prompt) { vm.prompt = it }

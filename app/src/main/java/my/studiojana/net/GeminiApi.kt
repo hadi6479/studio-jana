@@ -68,13 +68,40 @@ object GeminiApi {
      * Video: templat asas (Tetapan) + dialog promosi 15 saat dalam Bahasa Melayu yang ditulis AI.
      * Gambar: prompt penuh untuk model gambar.
      */
-    fun autoPrompt(images: List<File>, forVideo: Boolean, idea: String): String {
+    /** Arahan gaya dialog untuk setiap pilihan. */
+    private fun styleGuide(style: String): String = when (style) {
+        "problem" ->
+            "Gaya MASALAH-PENYELESAIAN dengan HOOK: ayat pertama mesti hook kuat 1-2 saat yang buat orang " +
+                "berhenti scroll (soalan atau kenyataan mengejut). Kemudian sebut masalah biasa yang pembeli " +
+                "hadapi, tunjuk produk ini sebagai penyelesaian dengan 2 kelebihan, dan akhiri dengan ajakan beli."
+        "santai" ->
+            "Gaya SANTAI / SOFT SELL: macam borak dengan kawan, mesra dan jujur, tidak memaksa. Kongsi kenapa " +
+                "suka produk ini (2 kelebihan) dan akhiri dengan cadangan lembut untuk cuba."
+        "cerita" ->
+            "Gaya BERCERITA (storytelling): cerita pengalaman peribadi ringkas sebelum dan selepas guna produk " +
+                "ini, ada sedikit emosi, sebut 2 kelebihan secara semula jadi dalam cerita, dan akhiri dengan " +
+                "cadangan beli."
+        else ->
+            "Gaya HARD SELL: nada agresif, cakap laju dan sangat teruja. Terus tekan kelebihan produk " +
+                "(2-3 perkara), wujudkan rasa segera (stok terhad / harga promo), dan akhiri dengan ajakan beli sekarang."
+    }
+
+    /** Nada suara dalam templat ikut gaya (hanya jika templat asal digunakan). */
+    private fun toneFor(style: String): String = when (style) {
+        "problem" -> "energetic voice, mimik muka yakin dan excited"
+        "santai" -> "suara mesra dan santai, mimik muka senyum ikhlas"
+        "cerita" -> "suara bercerita penuh perasaan, mimik muka ikhlas"
+        else -> "agresive voice, fast talk, mimik muka excited"
+    }
+
+    private const val DEFAULT_TONE = "agresive voice, fast talk, mimik muka excited"
+
+    fun autoPrompt(images: List<File>, forVideo: Boolean, idea: String, style: String = "hard"): String {
         val instr = if (forVideo) {
             "Anda penulis skrip video promosi TikTok Malaysia. Lihat gambar produk ini. " +
-                "Tulis SATU dialog promosi dalam Bahasa Melayu santai (gaya cakap orang Malaysia) yang " +
+                "Tulis SATU dialog dalam Bahasa Melayu santai (gaya cakap orang Malaysia) yang " +
                 "diucapkan oleh seorang wanita dalam masa 15 saat — lebih kurang 35 hingga 45 patah perkataan. " +
-                "Nada agresif, cakap laju dan sangat teruja. Sebut jenis produk dan 2-3 kelebihan yang " +
-                "nampak dalam gambar, dan akhiri dengan ajakan beli sekarang. " +
+                "Sebut jenis produk berdasarkan gambar. " + styleGuide(style) + " " +
                 "Tulis dialog sahaja: tiada tanda petik, tiada arahan babak, tiada emoji, tiada hashtag, " +
                 "tiada label seperti 'Dialog:'."
         } else {
@@ -92,7 +119,11 @@ object GeminiApi {
         val out = textOf(call(Prefs.promptModel, request(p))).trim()
             .trim('"', '\u201C', '\u201D', ' ', '\n')
         if (out.isBlank()) throw ApiException(0, "Auto Prompt tiada jawapan, cuba lagi")
-        return if (forVideo) "${Prefs.videoTemplate.trimEnd()} \"$out\"" else out
+        if (!forVideo) return out
+        val template = Prefs.videoTemplate.trimEnd().let {
+            if (it.contains(DEFAULT_TONE)) it.replace(DEFAULT_TONE, toneFor(style)) else it
+        }
+        return "$template \"$out\""
     }
 
     /** Jana satu gambar. Pulangkan (bytes, mimeType). */

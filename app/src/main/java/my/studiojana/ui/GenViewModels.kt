@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import my.studiojana.data.Kind
 import my.studiojana.data.Library
 import my.studiojana.data.MediaItem
+import my.studiojana.data.Prefs
 import my.studiojana.data.Saved
 import my.studiojana.data.Status
 import my.studiojana.net.GeminiApi
@@ -32,6 +33,8 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
     var prompt by mutableStateOf("")
     var ratio by mutableStateOf("9:16")
     var count by mutableIntStateOf(1)
+    /** Gaya Auto Prompt (video): hard, problem, santai, cerita */
+    var promptStyle by mutableStateOf(Prefs.promptStyle)
     var autoBusy by mutableStateOf(false)
         private set
     var importing by mutableStateOf(false)
@@ -77,7 +80,7 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
                 // Jangan hantar semula templat/prompt penuh sebagai idea — hanya nota ringkas pengguna
                 val idea = if (forVideo && prompt.contains("she say:")) "" else prompt
                 prompt = withContext(Dispatchers.IO) {
-                    GeminiApi.autoPrompt(inputs.map { File(it) }, forVideo, idea)
+                    GeminiApi.autoPrompt(inputs.map { File(it) }, forVideo, idea, promptStyle)
                 }
             } catch (e: Exception) {
                 message = e.message ?: "Auto Prompt gagal"
