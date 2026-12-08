@@ -16,7 +16,7 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
-import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -118,7 +118,7 @@ object VideoPost {
                 "tl" -> (-mx to mx) to (-1f to 1f)
                 else -> (mx to -mx) to (1f to -1f) // kanan bawah (tutup logo)
             }
-            val settings = StaticOverlaySettings.Builder()
+            val settings = OverlaySettings.Builder()
                 .setBackgroundFrameAnchor(bg.first, bg.second)
                 .setOverlayFrameAnchor(ov.first, ov.second)
                 .build()
