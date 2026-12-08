@@ -16,8 +16,8 @@ class ApiException(val code: Int, message: String) : Exception(message)
 
 /**
  * API KZMart (Omni 1.2 video).
- * - Generate guna header X-API-Key.
- * - Status / download / cancel perlukan JWT dari /api/auth/login.
+ * Semua panggilan guna header X-API-Key (disahkan oleh admin KZMart).
+ * Email + kata laluan (JWT) hanya sandaran pilihan.
  */
 object KzApi {
     const val BASE = "https://kzmart.my.id"
@@ -66,20 +66,31 @@ object KzApi {
         }
     }
 
-    /** Jalankan dengan JWT; kalau tamat tempoh (401), login semula sekali. */
-    private fun <T> authed(block: (String) -> T): T {
-        val token = Prefs.kzToken.ifBlank { login() }
-        return try {
-            block(token)
+    /**
+     * Guna API key (X-API-Key) untuk semua panggilan. Kalau ditolak (401/403) dan
+     * email + kata laluan diisi dalam Tetapan, cuba sekali lagi dengan JWT.
+     */
+    private fun <T> authed(block: (Pair<String, String>) -> T): T {
+        val key = Prefs.kzApiKey
+        if (key.isBlank()) throw ApiException(0, "Isi API key KZMart dalam Tetapan")
+        try {
+            return block("X-API-Key" to key)
         } catch (e: ApiException) {
-            if (e.code == 401) block(login()) else throw e
+            val canLogin = Prefs.kzEmail.isNotBlank() && Prefs.kzPassword.isNotBlank()
+            if ((e.code == 401 || e.code == 403) && canLogin) {
+                val token = Prefs.kzToken.ifBlank { login() }
+                return try {
+                    block("Authorization" to "Bearer $token")
+                } catch (e2: ApiException) {
+                    if (e2.code == 401) block("Authorization" to "Bearer ${login()}") else throw e2
+                }
+            }
+            throw e
         }
     }
 
     /** Mula job video. Pulangkan id job (contoh WGEN-...). */
     fun generate(mode: String, prompt: String, ratio: String, resolution: String, files: List<File>): String {
-        val key = Prefs.kzApiKey
-        if (key.isBlank()) throw ApiException(0, "Isi API key KZMart dalam Tetapan")
         val mb = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("mode", mode)
             .addFormDataPart("prompt", prompt)
@@ -88,21 +99,24 @@ object KzApi {
         files.forEach { f ->
             mb.addFormDataPart("files", f.name, f.asRequestBody("image/jpeg".toMediaType()))
         }
-        val req = Request.Builder()
-            .url("$BASE/api/generate")
-            .header("X-API-Key", key)
-            .post(mb.build())
-            .build()
-        http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw ApiException(r.code, errMsg(r))
-            return JSONObject(r.body?.string().orEmpty()).getString("id")
+        val body = mb.build()
+        return authed { (h, v) ->
+            val req = Request.Builder()
+                .url("$BASE/api/generate")
+                .header(h, v)
+                .post(body)
+                .build()
+            http.newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw ApiException(r.code, errMsg(r))
+                JSONObject(r.body?.string().orEmpty()).getString("id")
+            }
         }
     }
 
-    fun status(id: String): JSONObject = authed { token ->
+    fun status(id: String): JSONObject = authed { (h, v) ->
         val req = Request.Builder()
             .url("$BASE/api/generations/$id")
-            .header("Authorization", "Bearer $token")
+            .header(h, v)
             .get().build()
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, errMsg(r))
@@ -110,10 +124,10 @@ object KzApi {
         }
     }
 
-    fun download(id: String, dest: File) = authed { token ->
+    fun download(id: String, dest: File) = authed { (h, v) ->
         val req = Request.Builder()
             .url("$BASE/api/generations/$id/download")
-            .header("Authorization", "Bearer $token")
+            .header(h, v)
             .get().build()
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, errMsg(r))
@@ -128,12 +142,28 @@ object KzApi {
         }
     }
 
+    /** Uji sambungan: senarai job terakhir. Pulangkan bilangan job. */
+    fun test(): Int = authed { (h, v) ->
+        val req = Request.Builder()
+            .url("$BASE/api/generations")
+            .header(h, v)
+            .get().build()
+        http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw ApiException(r.code, errMsg(r))
+            val s = r.body?.string().orEmpty().trim()
+            when {
+                s.startsWith("[") -> org.json.JSONArray(s).length()
+                else -> JSONObject(s).optJSONArray("items")?.length() ?: 0
+            }
+        }
+    }
+
     fun cancel(id: String) {
         try {
-            authed { token ->
+            authed { (h, v) ->
                 val req = Request.Builder()
                     .url("$BASE/api/generations/$id/cancel")
-                    .header("Authorization", "Bearer $token")
+                    .header(h, v)
                     .post(ByteArray(0).toRequestBody(null))
                     .build()
                 http.newCall(req).execute().close()

@@ -64,14 +64,14 @@ fun SettingsScreen() {
     ) {
         SectionTitle("KZMart (video Omni 1.2)")
         Text(
-            "API key dari Developer Package KZMart. Email & kata laluan diperlukan untuk semak status dan muat turun video.",
+            "Cukup isi API key dari Developer Package KZMart.",
             style = MaterialTheme.typography.bodySmall
         )
         OutlinedTextField(kzKey, { kzKey = it }, Modifier.fillMaxWidth(), label = { Text("API key (kzm_live_…)") }, singleLine = true)
-        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email KZMart") }, singleLine = true)
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email KZMart (tidak wajib)") }, singleLine = true)
         OutlinedTextField(
             pw, { pw = it }, Modifier.fillMaxWidth(),
-            label = { Text("Kata laluan KZMart") }, singleLine = true,
+            label = { Text("Kata laluan (tidak wajib)") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation()
         )
 
@@ -100,8 +100,8 @@ fun SettingsScreen() {
                 testing = true
                 scope.launch {
                     val msg = try {
-                        withContext(Dispatchers.IO) { KzApi.login() }
-                        "Login KZMart berjaya ✅"
+                        val n = withContext(Dispatchers.IO) { KzApi.test() }
+                        "API key KZMart berfungsi ✅ ($n job dalam akaun)"
                     } catch (e: Exception) {
                         e.message ?: "Gagal"
                     }
@@ -110,7 +110,7 @@ fun SettingsScreen() {
                 }
             }) {
                 if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text("Uji login KZMart")
+                else Text("Uji API key")
             }
         }
         Text(

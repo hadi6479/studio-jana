@@ -22,12 +22,11 @@
 Buka folder ini dengan Android Studio, kemudian tekan **Run**. Atau guna arahan `gradle assembleDebug`.
 
 ## Tetapan dalam app
-- **KZMart**: API key (`kzm_live_…`), email dan kata laluan. Ikut dokumentasi KZMart, status dan muat turun video perlukan login (JWT).
+- **KZMart**: cukup isi API key (`kzm_live_…`). Email dan kata laluan tidak wajib; ia cuma digunakan sebagai sandaran (JWT) kalau API key ditolak.
 - **Gemini**: key dari aistudio.google.com.
   - Model auto prompt lalai: `gemini-2.5-flash-lite` (free tier).
   - Model gambar lalai: `gemini-2.5-flash-image` (perlu billing aktif). Boleh tukar ke model lain dalam Tetapan.
 
 ## Nota
 - KZMart benarkan 1 job aktif pada satu masa, jadi kalau jana 4 video, video tu akan dijana satu persatu secara automatik.
-- Nama medan untuk login KZMart diandaikan `email` + `password`. Kalau "Uji login" gagal, semak format yang betul dengan KZMart.
 - Fail disimpan dalam storan dalaman app. Kalau app di-uninstall, semua fail akan terpadam. Guna butang Kongsi untuk simpan ke tempat lain.
