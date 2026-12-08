@@ -12,49 +12,74 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import my.studiojana.data.Saved
 import java.util.Locale
 
 @Composable
 fun VideoScreen(vm: VideoVM = viewModel()) {
+    // Auto simpan draf prompt setiap kali berubah
+    LaunchedEffect(vm.prompt) { Saved.draftVideoPrompt = vm.prompt }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        SectionTitle("1. Gambar rujukan")
+        SectionTitle("1. Kategori (wajib)")
+        CategoryPicker(vm.category) { vm.selectCategory(it) }
+
+        SectionTitle("2. Gambar rujukan")
         ChoiceRow(
             "Mod",
-            listOf("sfv" to "Frame pertama (1 gambar)", "i2v" to "Ingredients (multi-gambar)"),
+            listOf(
+                "sfv" to "Setiap gambar = 1 video (maks 20)",
+                "i2v" to "Gabung gambar dalam 1 video (maks 4)"
+            ),
             vm.mode
         ) { vm.mode = it }
-        RefImagesRow(vm, max = if (vm.mode == "sfv") 1 else 4)
-        if (vm.mode == "sfv" && vm.inputs.size > 1) {
+        RefImagesRow(vm, max = vm.maxImages)
+        if (vm.mode == "i2v" && vm.inputs.size > 4) {
             Text(
-                "Mod frame pertama hanya guna gambar pertama.",
+                "Mod gabung hanya guna 4 gambar pertama.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error
             )
         }
 
-        SectionTitle("2. Prompt")
+        SectionTitle("3. Prompt (sama untuk semua gambar)")
         PromptBox(vm)
+        SavedPromptsBar(vm.prompt) { vm.prompt = it }
 
-        SectionTitle("3. Tetapan")
+        SectionTitle("4. Tetapan")
         ChoiceRow("Nisbah", listOf("9:16" to "9:16 (TikTok/Reels)", "16:9" to "16:9"), vm.ratio) { vm.ratio = it }
         ChoiceRow("Resolusi", listOf("720" to "720p", "1080" to "1080p"), vm.resolution) { vm.resolution = it }
-        ChoiceRow("Bilangan video", (1..4).map { "$it" to "$it" }, vm.count.toString()) { vm.count = it.toInt() }
+        ChoiceRow(
+            if (vm.mode == "sfv") "Video setiap gambar" else "Bilangan video",
+            (1..4).map { "$it" to "$it" },
+            vm.count.toString()
+        ) { vm.count = it.toInt() }
         Text(
-            "Anggaran kos KZMart: RM" + String.format(Locale.US, "%.2f", vm.count * 0.10),
+            "Jumlah: ${vm.total} video · anggaran kos KZMart RM" +
+                String.format(Locale.US, "%.2f", vm.total * 0.10),
             style = MaterialTheme.typography.bodySmall
         )
 
-        Button(onClick = { vm.generate() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text("Jana ${vm.count} video")
+        val missing = vm.missing
+        Button(
+            onClick = { vm.generate() },
+            enabled = missing == null,
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) {
+            Text(if (vm.category.isBlank()) "Pilih kategori dulu" else "Jana ${vm.total} video · ${vm.category}")
+        }
+        if (missing != null) {
+            Text(missing, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         Text(
-            "Video dijana di latar belakang dan disimpan terus dalam Galeri app. Boleh tutup app.",
+            "Video dijana di latar belakang satu persatu dan disimpan terus dalam Galeri. Boleh tutup app.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

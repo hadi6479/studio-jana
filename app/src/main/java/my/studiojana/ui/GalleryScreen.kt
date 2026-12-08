@@ -74,11 +74,14 @@ import java.io.File
 fun GalleryScreen(all: List<MediaItem>) {
     val ctx = LocalContext.current
     var filter by rememberSaveable { mutableStateOf("all") }
+    var catFilter by rememberSaveable { mutableStateOf("") }
+    val cats = all.mapNotNull { it.options["category"] }.filter { it.isNotBlank() }.distinct().sorted()
     var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<MediaItem?>(null) }
 
     val list = all
         .filter { filter == "all" || it.kind == filter }
+        .filter { catFilter.isBlank() || it.options["category"] == catFilter }
         .sortedByDescending { it.createdAt }
 
     Column(Modifier.fillMaxSize()) {
@@ -88,6 +91,17 @@ fun GalleryScreen(all: List<MediaItem>) {
         ) {
             listOf("all" to "Semua (${all.size})", Kind.VIDEO to "Video", Kind.IMAGE to "Gambar").forEach { (v, t) ->
                 FilterChip(selected = filter == v, onClick = { filter = v }, label = { Text(t) })
+            }
+        }
+        if (cats.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(selected = catFilter.isBlank(), onClick = { catFilter = "" }, label = { Text("Semua kategori") })
+                cats.forEach { c ->
+                    FilterChip(selected = catFilter == c, onClick = { catFilter = c }, label = { Text(c) })
+                }
             }
         }
         if (list.isEmpty()) {
@@ -216,7 +230,8 @@ private fun MediaCard(item: MediaItem, onOpen: () -> Unit, onDelete: () -> Unit,
         }
         Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                (if (item.isVideo) "🎬 " else "🖼️ ") + item.prompt,
+                (if (item.isVideo) "🎬 " else "🖼️ ") +
+                    (item.options["category"]?.takeIf { it.isNotBlank() }?.let { "[$it] " } ?: "") + item.prompt,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

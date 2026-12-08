@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import my.studiojana.data.Kind
 import my.studiojana.data.Library
 import my.studiojana.data.MediaItem
+import my.studiojana.data.Saved
 import my.studiojana.data.Status
 import my.studiojana.net.GeminiApi
 import my.studiojana.work.Jobs
@@ -61,6 +62,10 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
         inputs.remove(path)
     }
 
+    fun clearInputs() {
+        inputs.clear()
+    }
+
     fun autoPrompt() {
         if (inputs.isEmpty()) {
             message = "Pilih gambar rujukan dulu untuk Auto Prompt"
@@ -93,23 +98,31 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    protected fun submit(kind: String, files: List<String>, n: Int, extra: Map<String, String>) {
+    /**
+     * Cipta item dan hantar ke latar belakang.
+     * groups = senarai set gambar; setiap set dijana [perGroup] kali.
+     */
+    protected fun submit(kind: String, groups: List<List<String>>, perGroup: Int, extra: Map<String, String>): Int {
         val batch = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
-        val items = List(n) { i ->
-            MediaItem(
-                id = UUID.randomUUID().toString(),
-                kind = kind,
-                status = Status.QUEUED,
-                prompt = prompt.trim(),
-                createdAt = now + i,
-                inputs = files,
-                options = extra + mapOf("ratio" to ratio, "batch" to batch),
-                progress = "Dalam giliran…",
-            )
+        val items = mutableListOf<MediaItem>()
+        groups.forEach { files ->
+            repeat(perGroup) {
+                items += MediaItem(
+                    id = UUID.randomUUID().toString(),
+                    kind = kind,
+                    status = Status.QUEUED,
+                    prompt = prompt.trim(),
+                    createdAt = now + items.size,
+                    inputs = files,
+                    options = extra + mapOf("ratio" to ratio, "batch" to batch),
+                    progress = "Dalam giliran…",
+                )
+            }
         }
         Library.add(items)
         items.forEach { Jobs.enqueue(getApplication<Application>(), it) }
+        return items.size
     }
 
     /** Salin gambar dari galeri ke dalam app, kecilkan ke maks 1600px (bawah had 10MB). */
@@ -135,15 +148,48 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
 class VideoVM(app: Application) : BaseGenVM(app) {
     override val forVideo = true
 
-    /** sfv = gambar sebagai frame pertama; i2v = beberapa gambar sebagai bahan (ingredients) */
+    /**
+     * sfv = setiap gambar jadi video sendiri (frame pertama), prompt sama untuk semua.
+     * i2v = gabung beberapa gambar sebagai bahan (ingredients) dalam satu video.
+     */
     var mode by mutableStateOf("sfv")
     var resolution by mutableStateOf("720")
+    var category by mutableStateOf("")
+
+    init {
+        prompt = Saved.draftVideoPrompt
+        val last = Saved.lastCategory
+        if (last.isNotBlank() && last in Saved.categories.value) category = last
+    }
+
+    val maxImages: Int get() = if (mode == "sfv") 20 else 4
+
+    /** Jumlah video yang akan dijana. */
+    val total: Int get() = if (mode == "sfv") inputs.size * count else count
+
+    val missing: String?
+        get() = when {
+            category.isBlank() -> "Pilih atau tambah kategori dulu"
+            inputs.isEmpty() -> "Tambah sekurang-kurangnya 1 gambar"
+            prompt.trim().length < 3 -> "Tulis prompt atau tekan Auto Prompt"
+            else -> null
+        }
+
+    fun selectCategory(c: String) {
+        category = c
+        Saved.lastCategory = c
+    }
 
     fun generate() {
-        if (!validate()) return
-        val files = if (mode == "sfv") inputs.take(1) else inputs.toList()
-        submit(Kind.VIDEO, files, count, mapOf("mode" to mode, "resolution" to resolution))
-        message = "$count video sedang dijana di latar belakang. Lihat di Galeri."
+        missing?.let {
+            message = it
+            return
+        }
+        val extra = mapOf("mode" to mode, "resolution" to resolution, "category" to category)
+        val groups = if (mode == "sfv") inputs.map { listOf(it) } else listOf(inputs.take(4))
+        Saved.savePrompt(prompt)
+        val n = submit(Kind.VIDEO, groups, count, extra)
+        message = "$n video [$category] sedang dijana di latar belakang. Lihat di Galeri."
     }
 }
 
@@ -157,7 +203,7 @@ class ImageVM(app: Application) : BaseGenVM(app) {
 
     fun generate() {
         if (!validate()) return
-        submit(Kind.IMAGE, inputs.toList(), count, emptyMap())
+        submit(Kind.IMAGE, listOf(inputs.toList()), count, emptyMap())
         message = "$count gambar sedang dijana di latar belakang. Lihat di Galeri."
     }
 }

@@ -54,8 +54,18 @@ fun SectionTitle(text: String) {
 
 @Composable
 fun RefImagesRow(vm: BaseGenVM, max: Int) {
+    if (vm.inputs.size > 1) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${vm.inputs.size}/$max gambar",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { vm.clearInputs() }) { Text("Buang semua") }
+        }
+    }
     val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = maxOf(2, max))
     ) { uris -> vm.addImages(uris, max) }
 
     Row(
