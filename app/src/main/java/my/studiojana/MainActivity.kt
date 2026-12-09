@@ -12,6 +12,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
@@ -80,7 +89,8 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen() {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // 5 = Utama, 0 = Video, 1 = Gambar, 2 = Galeri, 3 = Tetapan, 4 = Hot
+    var tab by rememberSaveable { mutableIntStateOf(5) }
     val items by Library.items.collectAsStateWithLifecycle()
     val active = items.count { it.isActive }
     val shared by SharedInbox.uris.collectAsStateWithLifecycle()
@@ -95,50 +105,83 @@ fun MainScreen() {
     // Sesi admin tamat bila keluar dari Tetapan
     LaunchedEffect(tab) { if (tab != 3) my.studiojana.data.Admin.lock() }
     PermissionGate()
+    // Butang Back: kembali ke Utama dulu
+    androidx.activity.compose.BackHandler(enabled = tab != 5) { tab = 5 }
 
-    val titles = listOf("Jana Video", "Jana Gambar", "Galeri", "Tetapan", "Produk Hot")
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(titles[tab]) },
-                actions = {
-                    IconButton(onClick = { tab = 3 }) { Icon(Icons.Default.Settings, "Tetapan") }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == 0, onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.PlayArrow, null) }, label = { Text("Video") }
-                )
-                NavigationBarItem(
-                    selected = tab == 1, onClick = { tab = 1 },
-                    icon = { Icon(Icons.Default.Star, null) }, label = { Text("Gambar") }
-                )
-                NavigationBarItem(
-                    selected = tab == 2, onClick = { tab = 2 },
-                    icon = {
-                        BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
-                            Icon(Icons.Default.List, null)
+    val titles = listOf("Jana Video AI", "Jana Gambar AI", "Galeri", "Tetapan", "Produk Hot", "")
+    Box(Modifier.fillMaxSize().background(my.studiojana.ui.Brand.background)) {
+        Scaffold(
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            topBar = {
+                if (tab != 5) {
+                    TopAppBar(
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                        navigationIcon = {
+                            IconButton(onClick = { tab = 5 }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
+                        },
+                        title = { Text(titles[tab], fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
+                        actions = {
+                            if (tab != 3) IconButton(onClick = { tab = 3 }) { Icon(Icons.Default.Settings, "Tetapan") }
                         }
-                    },
-                    label = { Text("Galeri") }
-                )
-                NavigationBarItem(
-                    selected = tab == 4, onClick = { tab = 4 },
-                    icon = { Icon(Icons.Default.ShoppingCart, null) }, label = { Text("Hot") }
-                )
+                    )
+                }
+            },
+            bottomBar = {
+                NavigationBar(
+                    containerColor = my.studiojana.ui.Brand.Surface,
+                    modifier = Modifier.border(
+                        1.dp, my.studiojana.ui.Brand.glowBorder,
+                        androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+                    ).clip(androidx.compose.foundation.shape.RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                ) {
+                    val itemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = androidx.compose.ui.graphics.Color.White,
+                        selectedTextColor = androidx.compose.ui.graphics.Color.White,
+                        indicatorColor = my.studiojana.ui.Brand.Violet,
+                        unselectedIconColor = my.studiojana.ui.Brand.TextDim,
+                        unselectedTextColor = my.studiojana.ui.Brand.TextDim,
+                    )
+                    NavigationBarItem(
+                        selected = tab == 5, onClick = { tab = 5 }, colors = itemColors,
+                        icon = { Icon(Icons.Default.Home, null) }, label = { Text("Utama") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 0, onClick = { tab = 0 }, colors = itemColors,
+                        icon = { Icon(Icons.Default.PlayArrow, null) }, label = { Text("Video") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1, onClick = { tab = 1 }, colors = itemColors,
+                        icon = { Icon(Icons.Default.Star, null) }, label = { Text("Gambar") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 2, onClick = { tab = 2 }, colors = itemColors,
+                        icon = {
+                            BadgedBox(badge = { if (active > 0) Badge { Text("$active") } }) {
+                                Icon(Icons.Default.List, null)
+                            }
+                        },
+                        label = { Text("Galeri") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 4, onClick = { tab = 4 }, colors = itemColors,
+                        icon = { Text("🔥", fontSize = 20.sp) }, label = { Text("Hot") }
+                    )
+                }
             }
-        }
-    ) { pad ->
-        Box(Modifier.padding(pad)) {
-            when (tab) {
-                0 -> VideoScreen()
-                1 -> ImageScreen()
-                2 -> GalleryScreen(items)
-                4 -> HotScreen()
-                else -> SettingsScreen()
+        ) { pad ->
+            Box(Modifier.padding(pad)) {
+                when (tab) {
+                    5 -> my.studiojana.ui.HomeScreen(
+                        items,
+                        onVideo = { tab = 0 }, onImage = { tab = 1 }, onGallery = { tab = 2 },
+                        onHot = { tab = 4 }, onSettings = { tab = 3 }
+                    )
+                    0 -> VideoScreen()
+                    1 -> ImageScreen()
+                    2 -> GalleryScreen(items)
+                    4 -> HotScreen()
+                    else -> SettingsScreen()
+                }
             }
         }
     }

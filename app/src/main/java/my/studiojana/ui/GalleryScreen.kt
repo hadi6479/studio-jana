@@ -240,7 +240,13 @@ private fun MediaCard(
     onSave: () -> Unit,
     onShare: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+    Card(
+        Modifier.fillMaxWidth()
+            .border(1.dp, if (selected) Brand.glowBorder else androidx.compose.ui.graphics.SolidColor(Brand.Outline), RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(18.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Brand.Surface)
+    ) {
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).background(Color(0xFF1E1E24))) {
             if (item.status == Status.DONE) {
                 // tanda tick di bucu kanan atas untuk pilih
@@ -279,6 +285,7 @@ private fun MediaCard(
                                 .background(Color.Black.copy(alpha = 0.55f)),
                             contentAlignment = Alignment.Center
                         ) { Icon(Icons.Default.PlayArrow, null, tint = Color.White) }
+                        DurationBadge(item.filePath, Modifier.align(Alignment.BottomEnd).padding(6.dp))
                     }
                 }
                 item.status == Status.FAILED -> {
