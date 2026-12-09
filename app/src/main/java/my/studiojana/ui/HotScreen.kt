@@ -100,8 +100,8 @@ fun HotScreen() {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle("Produk hot sale · Rumah & dapur")
                     Text(
-                        "Tekan Start, kemudian dalam TikTok pergi ke Profile > TikTok Shop for Creator > Products > " +
-                            "Product ranking, dan tekan Mula pada bar terapung di atas. Jangan sentuh telefon semasa mengumpul (5–15 minit).",
+                        "Tekan Start — app akan buka TikTok sendiri, pergi ke Product ranking dan kumpul produk " +
+                            "hot kategori Rumah & dapur. Jangan sentuh telefon semasa mengumpul (10–20 minit).",
                         style = MaterialTheme.typography.bodySmall
                     )
                     if (!enabled) {
@@ -116,8 +116,8 @@ fun HotScreen() {
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(enabled = !running, onClick = { start(ctx) }) { Text("Start") }
-                            if (HotStore.dumpFile.exists()) {
-                                OutlinedButton(onClick = { shareDump(ctx) }) { Text("Kongsi dump") }
+                            if (HotStore.dumpFile.exists() || HotStore.logFile.exists()) {
+                                OutlinedButton(onClick = { shareDump(ctx) }) { Text("Kongsi log") }
                             }
                         }
                     }
@@ -261,6 +261,13 @@ private fun isServiceEnabled(ctx: Context): Boolean {
 }
 
 private fun start(ctx: Context) {
+    val svc = RankingService.instance
+    if (svc != null) {
+        // app sendiri buka TikTok > Product ranking dan terus mula mengumpul
+        HotStore.status.value = "Memulakan…"
+        svc.autoRun()
+        return
+    }
     HotStore.status.value = "Masuk ke Product ranking, kemudian tekan Mula."
     HotStore.armed.value = true
     val launch = TIKTOK_PKGS.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
@@ -289,15 +296,22 @@ private fun openLink(ctx: Context, link: String) {
     }
 }
 
+/** Tiada pautan: salin nama produk dan buka TikTok — tampal dalam carian Shop. */
 private fun searchTikTok(ctx: Context, p: HotProduct) {
     val q = p.name.ifBlank { p.subcategory }
     if (q.isBlank()) return
-    openLink(ctx, "https://www.tiktok.com/search?q=" + Uri.encode(q))
+    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("produk", q))
+    Toast.makeText(ctx, "Nama produk disalin — tampal dalam carian TikTok Shop", Toast.LENGTH_LONG).show()
+    val launch = TIKTOK_PKGS.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) } ?: return
+    ctx.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
 private fun shareDump(ctx: Context) {
-    val f = HotStore.dumpFile
-    if (!f.exists()) return
+    // gabung log langkah + dump skrin dalam satu fail
+    val f = java.io.File(HotStore.dumpFile.parentFile, "laporan.txt")
+    val parts = listOf(HotStore.logFile, HotStore.dumpFile).filter { it.exists() }
+    if (parts.isEmpty()) return
+    f.writeText(parts.joinToString("\n\n") { "===== ${it.name} =====\n" + it.readText() })
     val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
     val send = Intent(Intent.ACTION_SEND)
         .setType("text/plain")

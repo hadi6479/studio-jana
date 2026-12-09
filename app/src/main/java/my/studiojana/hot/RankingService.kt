@@ -147,24 +147,34 @@ class RankingService : AccessibilityService() {
 
     // ---------- larian utama ----------
 
+    /** Dipanggil dari butang Start dalam Studio Jana: buka TikTok, pergi ke Product ranking, terus kumpul. */
+    fun autoRun() {
+        HotStore.armed.value = true
+        showOverlay()
+        startCollect()
+    }
+
     private fun startCollect() {
         if (Build.VERSION.SDK_INT < 30) {
             setStatus("Perlu Android 11 ke atas.")
             return
         }
-        if (tabsNode() == null) {
-            setStatus("Buka Product ranking dulu (Creator Centre > Products).")
-            return
-        }
+        if (job != null) return
         startBtn?.text = "Henti"
         HotStore.running.value = true
+        HotStore.clearLog()
         job = scope.launch {
             try {
+                if (tabsNode() == null && !navigateToRanking()) {
+                    setStatus("Tak dapat buka Product ranking. Buka sendiri, kemudian tekan Mula.")
+                    return@launch
+                }
                 collectAll()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setStatus("Ralat: ${e.message}. Tekan Dump & hantar kepada Claude.")
+                log("RALAT ${e.javaClass.simpleName}: ${e.message}")
+                setStatus("Ralat: ${e.message}. Hantar log kepada Claude.")
             } finally {
                 job = null
                 HotStore.running.value = false
@@ -172,6 +182,8 @@ class RankingService : AccessibilityService() {
             }
         }
     }
+
+    private fun log(s: String) = HotStore.log(s)
 
     private fun stopCollect(msg: String) {
         job?.cancel()
@@ -189,10 +201,11 @@ class RankingService : AccessibilityService() {
         var total = 0
         var scrolls = 0
         while (scrolls < 8) {
-            val bar = tabsNode() ?: break
+            val bar = waitFor(4000) { tabsNode() } ?: run { log("bar tab tiada"); null } ?: break
             val bb = bounds(bar)
             val shot = screenshot() ?: break
             val lines = ocrLines(shot).filter { it.rect.centerY() in bb.top..bb.bottom }
+            log("tab dilihat: " + lines.joinToString(" | ") { it.text })
             shot.recycle()
             val next = lines.firstOrNull {
                 HotStore.isHomeTab(it.text) && cleanTab(it.text) !in done &&
@@ -206,6 +219,7 @@ class RankingService : AccessibilityService() {
             }
             val cat = cleanTab(next.text)
             done += cat
+            log("KATEGORI $cat")
             setStatus("Kategori: $cat …")
             tap(next.rect.exactCenterX(), next.rect.exactCenterY())
             delay(2200)
@@ -231,7 +245,8 @@ class RankingService : AccessibilityService() {
         delay(600)
         var stale = 0
         while (result.size < perCategory && stale < 5) {
-            val bar = tabsNode() ?: break
+            waitTikTok(4000)
+            val bar = waitFor(4000) { tabsNode() } ?: run { log("$cat: bar tab hilang"); null } ?: break
             val shot = screenshot() ?: break
             val lines = ocrLines(shot)
             shot.recycle()
@@ -247,14 +262,23 @@ class RankingService : AccessibilityService() {
             visited += sub
             setStatus("$cat › $sub …")
             tap(target.exactCenterX(), target.exactCenterY())
-            delay(2500)
-            if (tabsNode() == null) {
+            val opened = waitFor(5000) { if (inTikTok() && tabsNode() == null) true else null } == true
+            log("$cat › $sub: senarai ${if (opened) "dibuka" else "TAK dibuka"}")
+            if (opened) {
+                delay(1500)
                 // sekarang dalam senarai Top selling subkategori
-                result += collectFromList(cat, sub, minOf(perSub, perCategory - result.size))
+                val got = collectFromList(cat, sub, minOf(perSub, perCategory - result.size))
+                log("$cat › $sub: ${got.size} produk")
+                result += got
+                HotStore.replaceCategory(cat, result)
+                waitTikTok(4000)
                 performGlobalAction(GLOBAL_ACTION_BACK)
                 delay(1500)
             }
+            val navBefore = navCount
             if (!ensureRanking()) break
+            // navigasi semula akan kembali ke tab "For you" — pilih semula kategori
+            if (navCount != navBefore && !selectTab(cat)) break
         }
         HotStore.replaceCategory(cat, result)
         return result.size
@@ -295,8 +319,10 @@ class RankingService : AccessibilityService() {
         val w = screenRect().width()
         var stale = 0
         while (out.size < n && stale < 3) {
+            waitTikTok(4000)
             val shot = screenshot() ?: break
             val rows = listRows(ocrLines(shot)).filter { it.name !in seen }
+            log("senarai: ${rows.size} baris dikesan")
             if (rows.isEmpty()) {
                 shot.recycle()
                 stale++
@@ -320,7 +346,17 @@ class RankingService : AccessibilityService() {
                 delay(500)
                 readProductName().takeIf { it.isNotBlank() }?.let { name = it }
                 link = grabLink(share) ?: ""
+                if (link.isBlank()) {
+                    // cuba sekali lagi
+                    waitTikTok(4000)
+                    backToPdp()
+                    findShareButton()?.let { link = grabLink(it) ?: "" }
+                }
+                log("produk '${name.take(30)}' pautan=${if (link.isBlank()) "TIADA" else "ok"}")
                 backToList()
+            } else {
+                log("produk '${r.name.take(30)}': halaman produk tak terbuka")
+                if (!inTikTok() || tabsNode() != null) waitTikTok(3000)
             }
             out += HotProduct(
                 cat, sub, name, r.sold, HotProduct.parseSold(r.sold), r.earn, link, img ?: "",
@@ -381,9 +417,103 @@ class RankingService : AccessibilityService() {
             Intent(this, LinkCatcherActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         )
-        val got = waitFor(3500) { HotStore.lastLink.value?.takeIf { it.second >= before } }
-        delay(700)
+        val got = waitFor(4000) { HotStore.lastLink.value?.takeIf { it.second >= before } }
+        waitTikTok(4000)
+        delay(600)
         return got?.first
+    }
+
+    // ---------- navigasi automatik ke Product ranking ----------
+
+    private fun inTikTok(): Boolean = rootInActiveWindow?.packageName?.toString() in TIKTOK
+
+    private suspend fun waitTikTok(ms: Long = 4000): Boolean = waitFor(ms) { if (inTikTok()) true else null } == true
+
+    private fun launchTikTok(): Boolean {
+        val intent = TIKTOK.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) } ?: return false
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return true
+    }
+
+    private fun bottomProfileTab(): AccessibilityNodeInfo? {
+        val h = screenRect().height()
+        return allNodes().firstOrNull {
+            (it.contentDescription?.toString() == "Profile" || it.contentDescription?.toString() == "Profil") &&
+                bounds(it).top > h * 0.8
+        }
+    }
+
+    /** Cari teks dengan OCR dan tekan. Pulang true kalau jumpa. */
+    private suspend fun tapText(tries: Int, minYFrac: Double = 0.0, maxYFrac: Double = 1.0, match: (String) -> Boolean): Boolean {
+        val h = screenRect().height()
+        repeat(tries) {
+            val shot = screenshot()
+            if (shot != null) {
+                val lines = ocrLines(shot)
+                shot.recycle()
+                val hit = lines.firstOrNull {
+                    match(it.text.lowercase()) && it.rect.centerY() >= h * minYFrac && it.rect.centerY() <= h * maxYFrac
+                }
+                if (hit != null) {
+                    tap(hit.rect.exactCenterX(), hit.rect.exactCenterY())
+                    return true
+                }
+            }
+            delay(1200)
+        }
+        return false
+    }
+
+    /** Profile > tab Showcase > TikTok Shop for Creator > Products > Product ranking. */
+    private var navCount = 0
+
+    private suspend fun navigateToRanking(): Boolean {
+        navCount++
+        setStatus("Membuka TikTok…")
+        log("NAV: buka TikTok")
+        if (!inTikTok()) {
+            if (!launchTikTok()) {
+                setStatus("App TikTok tidak dijumpai.")
+                return false
+            }
+            if (!waitTikTok(8000)) return false
+            delay(2500)
+        }
+        if (tabsNode() != null) return true
+        // kembali ke skrin utama TikTok (ada bar bawah Profile)
+        repeat(6) {
+            if (bottomProfileTab() != null) return@repeat
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(1200)
+        }
+        val prof = waitFor(4000) { bottomProfileTab() } ?: run { log("NAV: tab Profile tak jumpa"); return false }
+        click(prof)
+        delay(2500)
+        setStatus("Profile › Showcase…")
+        // tab Showcase (ikon beg) di profil
+        allNodes().firstOrNull {
+            it.contentDescription?.toString() == "Shopping bag" && it.viewIdResourceName?.endsWith("kmk") == true
+        }?.let { click(it); delay(2000) }
+        setStatus("TikTok Shop for Creator…")
+        if (!tapText(4, 0.1, 0.6) { it.contains("shop for creator") || it.contains("shop untuk kreator") || it.contains("shop for creators") }) {
+            log("NAV: 'TikTok Shop for Creator' tak jumpa")
+            return false
+        }
+        delay(4000)
+        setStatus("Creator Centre › Products…")
+        if (!tapText(5, 0.85, 0.97) { it == "products" || it == "produk" || it == "product" }) {
+            log("NAV: tab Products tak jumpa")
+            return false
+        }
+        delay(3500)
+        setStatus("Product ranking…")
+        if (!tapText(5, 0.1, 0.5) { it.contains("product ranking") || it.contains("kedudukan produk") || it == "product" }) {
+            log("NAV: 'Product ranking' tak jumpa")
+            return false
+        }
+        val ok = waitFor(8000) { tabsNode() } != null
+        log("NAV: ranking ${if (ok) "OK" else "GAGAL"}")
+        return ok
     }
 
     // ---------- navigasi ----------
@@ -408,20 +538,63 @@ class RankingService : AccessibilityService() {
     }
 
     private suspend fun backToList() {
-        repeat(4) {
+        repeat(5) {
+            waitTikTok(4000)
+            delay(500)
             if (!pdpOrSheetOpen()) return
-            performGlobalAction(GLOBAL_ACTION_BACK)
-            delay(1200)
-        }
-    }
-
-    private suspend fun ensureRanking(): Boolean {
-        repeat(3) {
-            if (tabsNode() != null) return true
             performGlobalAction(GLOBAL_ACTION_BACK)
             delay(1300)
         }
-        return tabsNode() != null
+    }
+
+    /** Tutup menu Kongsi kalau masih terbuka (kekal di halaman produk). */
+    private suspend fun backToPdp() {
+        repeat(2) {
+            val sheet = allNodes().any {
+                val t = ((it.contentDescription ?: "").toString() + "|" + (it.text ?: "")).lowercase()
+                t.contains("send to") || t.contains("copy link") || t.contains("hantar kepada")
+            }
+            if (!sheet) return
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(1000)
+        }
+    }
+
+    /** Pilih tab kategori dengan nama tertentu (skrol bar tab kalau perlu). */
+    private suspend fun selectTab(cat: String): Boolean {
+        repeat(6) { tabsNode()?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD); delay(200) }
+        repeat(8) {
+            val bar = tabsNode() ?: return false
+            val bb = bounds(bar)
+            val shot = screenshot() ?: return false
+            val hit = ocrLines(shot).firstOrNull {
+                it.rect.centerY() in bb.top..bb.bottom && cleanTab(it.text) == cat &&
+                    it.rect.left >= bb.left + 8 && it.rect.right <= bb.right - 8
+            }
+            shot.recycle()
+            if (hit != null) {
+                tap(hit.rect.exactCenterX(), hit.rect.exactCenterY())
+                delay(2000)
+                return true
+            }
+            if (!bar.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return false
+            delay(600)
+        }
+        return false
+    }
+
+    /** Pastikan berada di halaman ranking; kalau tersesat, navigasi semula dari Profile. */
+    private suspend fun ensureRanking(): Boolean {
+        waitTikTok(4000)
+        if (waitFor(2500) { tabsNode() } != null) return true
+        repeat(3) {
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(1300)
+            waitTikTok(3000)
+            if (waitFor(1500) { tabsNode() } != null) return true
+        }
+        log("Tersesat — navigasi semula ke ranking")
+        return navigateToRanking()
     }
 
     // ---------- teks ----------

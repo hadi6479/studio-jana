@@ -108,6 +108,22 @@ object HotStore {
         file.writeText(a.toString())
     }
 
+    /** Log langkah pengumpulan (dihantar kepada Claude bila ada masalah). */
+    @Synchronized
+    fun log(msg: String) {
+        try {
+            val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            logFile.appendText("$t $msg\n")
+        } catch (_: Exception) {
+        }
+    }
+
+    val logFile: File get() = File(dir, "log.txt")
+
+    fun clearLog() {
+        logFile.delete()
+    }
+
     /** Kata kunci tab kategori Rumah & dapur (English + Melayu). */
     val homeKeywords = listOf(
         "furniture", "perabot",
