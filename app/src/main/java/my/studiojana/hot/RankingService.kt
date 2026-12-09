@@ -204,7 +204,7 @@ class RankingService : AccessibilityService() {
             val bar = waitFor(4000) { tabsNode() } ?: run { log("bar tab tiada"); null } ?: break
             val bb = bounds(bar)
             val shot = screenshot() ?: break
-            val lines = ocrLines(shot).filter { it.rect.centerY() in bb.top..bb.bottom }
+            val lines = ocrLines(shot).filter { it.rect.centerY() in bb.top..bb.bottom }.flatMap { splitTabs(it) }
             log("tab dilihat: " + lines.joinToString(" | ") { it.text })
             shot.recycle()
             val next = lines.firstOrNull {
@@ -299,7 +299,18 @@ class RankingService : AccessibilityService() {
             val e = row.minByOrNull { it.rect.left } ?: return@forEach
             val img = Rect(e.rect.left, e.rect.top - size - 12, e.rect.left + size, e.rect.top - 12)
             if (img.top < top + 20) return@forEach
-            val title = lines.filter {
+            val label = lines.filter {
+                (it.text.contains("top selling", true) || it.text.contains("paling laris", true) ||
+                    it.text.contains("terlaris", true)) && it.rect.bottom <= img.top && it.rect.bottom > img.top - 500
+            }.maxByOrNull { it.rect.bottom }
+            val underLabel = label?.let { lb ->
+                lines.filter {
+                    it.rect.top >= lb.rect.bottom - 6 && it.rect.bottom <= img.top &&
+                        it.rect.left < lb.rect.left + 80 && it.text.trim().length in 2..40 &&
+                        !it.text.contains("new product", true)
+                }.minByOrNull { it.rect.top }?.text?.trim()
+            }
+            val title = underLabel ?: lines.filter {
                 it.rect.bottom <= img.top && it.rect.bottom > img.top - 260 &&
                     !it.text.contains("top selling", true) && !it.text.contains("new product", true) &&
                     !it.text.contains("paling laris", true) && it.text.trim().length in 2..40
@@ -567,7 +578,7 @@ class RankingService : AccessibilityService() {
             val bar = tabsNode() ?: return false
             val bb = bounds(bar)
             val shot = screenshot() ?: return false
-            val hit = ocrLines(shot).firstOrNull {
+            val hit = ocrLines(shot).flatMap { splitTabs(it) }.firstOrNull {
                 it.rect.centerY() in bb.top..bb.bottom && cleanTab(it.text) == cat &&
                     it.rect.left >= bb.left + 8 && it.rect.right <= bb.right - 8
             }
@@ -629,14 +640,45 @@ class RankingService : AccessibilityService() {
 
     // ---------- OCR & screenshot ----------
 
-    private data class Line(val text: String, val rect: Rect)
+    private data class Line(val text: String, val rect: Rect, val words: List<Line> = emptyList())
+
+    /**
+     * OCR kadang gabungkan beberapa tab dalam satu baris ("Furniture Home Supplies Sport").
+     * Pecahkan ikut jarak antara perkataan: jarak besar = tab lain.
+     */
+    private fun splitTabs(l: Line): List<Line> {
+        if (l.words.size < 2) return listOf(l)
+        val ws = l.words.sortedBy { it.rect.left }
+        val out = mutableListOf<Line>()
+        var cur = mutableListOf(ws.first())
+        for (w in ws.drop(1)) {
+            val prev = cur.last()
+            val gap = w.rect.left - prev.rect.right
+            if (gap > prev.rect.height() * 0.9) {
+                out += merge(cur); cur = mutableListOf(w)
+            } else cur += w
+        }
+        out += merge(cur)
+        return out
+    }
+
+    private fun merge(ws: List<Line>): Line {
+        val r = Rect(ws.first().rect)
+        ws.drop(1).forEach { r.union(it.rect) }
+        return Line(ws.joinToString(" ") { it.text }, r)
+    }
 
     private suspend fun ocrLines(bmp: Bitmap): List<Line> = suspendCancellableCoroutine { cont ->
         ocr.process(InputImage.fromBitmap(bmp, 0))
             .addOnSuccessListener { res ->
                 val out = mutableListOf<Line>()
                 res.textBlocks.forEach { b ->
-                    b.lines.forEach { l -> l.boundingBox?.let { out += Line(l.text, it) } }
+                    b.lines.forEach { l ->
+                        l.boundingBox?.let { box ->
+                            val words = l.elements.mapNotNull { e -> e.boundingBox?.let { Line(e.text, it) } }
+                            out += Line(l.text, box, words)
+                        }
+                    }
                 }
                 // abaikan bar terapung kita & status bar
                 val minY = (screenRect().height() * 0.055).toInt()
