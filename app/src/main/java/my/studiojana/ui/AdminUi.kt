@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Switch
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -101,7 +104,7 @@ private val dateFmt = SimpleDateFormat("d MMM yyyy", Locale("ms", "MY"))
 fun AdminPanel() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var section by remember { mutableStateOf("codes") }
+    var section by remember { mutableStateOf("stats") }
 
     fun run(block: suspend () -> Unit) {
         scope.launch {
@@ -119,14 +122,23 @@ fun AdminPanel() {
                 Text("🔐 Panel admin", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Button(onClick = { ServerApi.adminLock() }) { Text("🔒 Kunci") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(section == "codes", { section = "codes" }, { Text("Langganan") })
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(section == "stats", { section = "stats" }, { Text("📊 Statistik") })
+                FilterChip(section == "codes", { section = "codes" }, { Text("👥 User & kod") })
+                FilterChip(section == "earn", { section = "earn" }, { Text("🎡 Earn") })
+                FilterChip(section == "bc", { section = "bc" }, { Text("📢 Siaran") })
                 FilterChip(section == "server", { section = "server" }, { Text("API & kos") })
                 FilterChip(section == "pw", { section = "pw" }, { Text("Kata laluan") })
             }
             HorizontalDivider()
             when (section) {
+                "stats" -> StatsSection(::run)
                 "codes" -> CodesSection(::run)
+                "earn" -> EarnSection(::run)
+                "bc" -> BroadcastSection(::run)
                 "server" -> ServerSection(::run)
                 else -> PasswordSection(::run)
             }
@@ -147,10 +159,13 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
     var codes by remember { mutableStateOf(listOf<JSONObject>()) }
     var reload by remember { mutableStateOf(0) }
     var edit by remember { mutableStateOf<Pair<String, String>?>(null) } // (kod, tindakan)
+    var q by remember { mutableStateOf("") }
 
     LaunchedEffect(reload) {
         run {
-            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/codes") }
+            val o = withContext(Dispatchers.IO) {
+                ServerApi.adminGet("/codes" + if (q.isNotBlank()) "?q=" + android.net.Uri.encode(q.trim()) else "")
+            }
             val a = o.optJSONArray("codes")
             codes = if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }
         }
@@ -210,8 +225,12 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
 
     HorizontalDivider()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Semua kod (${codes.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Text("Semua user & kod (${codes.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         TextButton(onClick = { reload++ }) { Text("Muat semula") }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(q, { q = it }, Modifier.weight(1f), label = { Text("Cari nama pengguna / kod / nota") }, singleLine = true)
+        TextButton(onClick = { reload++ }) { Text("Cari") }
     }
     codes.forEach { c ->
         val code = c.optString("code")
@@ -227,7 +246,12 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
         Card {
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(code, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    val uname = c.optString("username")
+                    Text(
+                        if (uname.isNotBlank()) "👤 $uname" else code,
+                        fontFamily = if (uname.isNotBlank()) null else FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
+                    )
                     Text(status, style = MaterialTheme.typography.labelSmall)
                 }
                 if (c.optString("note").isNotBlank()) Text(c.optString("note"), style = MaterialTheme.typography.bodySmall)
@@ -236,7 +260,9 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
                         (if (exp > 0) " · tamat ${dateFmt.format(Date(exp))}"
                         else if (c.optInt("days") > 0) " · ${c.optInt("days")} hari selepas aktif" else "") +
                         (if (c.optInt("daily_limit") > 0) " · had ${c.optInt("daily_limit")}/hari" else "") +
-                        " · guna ${c.optInt("total_used")} · ${if (c.optString("device").isNotBlank()) "📱 terikat" else "📱 bebas"}",
+                        " · guna ${c.optInt("total_used")} · belanja ${c.optInt("spent_total")} · earn ${c.optInt("earned_total")}" +
+                        " · ${if (c.optString("device").isNotBlank()) "📱 terikat" else "📱 bebas"}" +
+                        (c.optLong("last_seen").takeIf { it > 0 }?.let { " · aktif ${dateFmt.format(Date(it))}" } ?: ""),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -411,6 +437,129 @@ private fun PasswordSection(run: (suspend () -> Unit) -> Unit) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
+}
+
+@Composable
+private fun StatsSection(run: (suspend () -> Unit) -> Unit) {
+    var st by remember { mutableStateOf<JSONObject?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    LaunchedEffect(reload) { run { st = withContext(Dispatchers.IO) { ServerApi.adminGet("/stats") } } }
+    val o = st
+    if (o == null) { CircularProgressIndicator(Modifier.size(24.dp)); return }
+    @Composable
+    fun box(label: String, v: String, m: Modifier) {
+        Card(m) {
+            Column(Modifier.fillMaxWidth().padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(v, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(label, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        box("User aktif (24 jam)", o.optInt("active_24h").toString(), Modifier.weight(1f))
+        box("User aktif (7 hari)", o.optInt("active_7d").toString(), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        box("Jumlah user", o.optInt("users_total").toString(), Modifier.weight(1f))
+        box("Daftar sendiri", o.optInt("signups").toString(), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        box("Koin dibelanja", o.optInt("coins_spent").toString(), Modifier.weight(1f))
+        box("Koin dari roda", o.optInt("coins_earned").toString(), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        box("Pusingan hari ini", o.optInt("spins_today").toString(), Modifier.weight(1f))
+        box("Jana (24 jam)", o.optInt("jobs_24h").toString(), Modifier.weight(1f))
+    }
+    TextButton(onClick = { reload++ }) { Text("Muat semula") }
+}
+
+@Composable
+private fun EarnSection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var reload by remember { mutableStateOf(0) }
+    var limit by remember { mutableStateOf("") }
+    var wait by remember { mutableStateOf("") }
+    var pOne by remember { mutableStateOf("") }
+    var pFive by remember { mutableStateOf("") }
+    var bonus by remember { mutableStateOf("") }
+    var links by remember { mutableStateOf("") }
+    LaunchedEffect(reload) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/settings") }
+            limit = o.optInt("spin_limit").toString(); wait = o.optInt("earn_wait").toString()
+            pOne = o.optInt("p_one").toString(); pFive = o.optInt("p_five").toString()
+            bonus = o.optInt("signup_coins").toString(); links = o.optString("earn_links")
+        }
+    }
+    Text("Roda: 0 · 1 · 1 · 5 koin. 5 koin hanya boleh pada hari ke-5 berturut-turut (pusingan pertama).", style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NumField("Pusingan sehari", limit, Modifier.weight(1f)) { limit = it }
+        NumField("Tunggu di pautan (saat)", wait, Modifier.weight(1f)) { wait = it }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NumField("% dapat 1 koin", pOne, Modifier.weight(1f)) { pOne = it }
+        NumField("% dapat 5 koin (hari ke-5)", pFive, Modifier.weight(1f)) { pFive = it }
+    }
+    NumField("Koin percuma akaun baru", bonus, Modifier.fillMaxWidth()) { bonus = it }
+    OutlinedTextField(
+        links, { links = it }, Modifier.fillMaxWidth(),
+        label = { Text("Pautan (satu setiap baris, ikut urutan)") },
+        minLines = 4,
+        supportingText = { Text("Shopee / TikTok dibuka dalam app masing-masing; laman web lain dibuka dalam app. Setiap user takkan dapat pautan sama dua kali dalam sehari.") }
+    )
+    Button(onClick = {
+        run {
+            withContext(Dispatchers.IO) {
+                ServerApi.adminPost(
+                    "/settings", JSONObject().put("spin_limit", limit).put("earn_wait", wait).put("p_one", pOne)
+                        .put("p_five", pFive).put("signup_coins", bonus).put("earn_links", links)
+                )
+            }
+            reload++
+            Toast.makeText(ctx, "Tetapan Earn disimpan", Toast.LENGTH_SHORT).show()
+        }
+    }) { Text("Simpan") }
+}
+
+@Composable
+private fun BroadcastSection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf("") }
+    var label by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/settings") }
+            on = o.optBoolean("bc_on"); title = o.optString("bc_title"); text = o.optString("bc_text")
+            label = o.optString("bc_btn_label"); link = o.optString("bc_btn_link")
+        }
+    }
+    Text("Popup mesej kepada semua user. User tekan OK untuk tutup. Setiap kali dihantar, popup keluar semula pada semua user.", style = MaterialTheme.typography.bodySmall)
+    OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Tajuk") }, singleLine = true)
+    OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text("Mesej") }, minLines = 3)
+    OutlinedTextField(label, { label = it }, Modifier.fillMaxWidth(), label = { Text("Teks butang (cth Contact Admin) — pilihan") }, singleLine = true)
+    OutlinedTextField(
+        link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Pautan butang — pilihan") }, singleLine = true,
+        supportingText = { Text("cth https://wa.me/60123456789 atau https://t.me/nama atau pautan laman web") }
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Popup aktif", Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = { on = it })
+    }
+    Button(onClick = {
+        run {
+            withContext(Dispatchers.IO) {
+                ServerApi.adminPost(
+                    "/broadcast", JSONObject().put("on", on).put("title", title).put("text", text)
+                        .put("btn_label", label).put("btn_link", link)
+                )
+            }
+            Toast.makeText(ctx, if (on) "Mesej dihantar kepada semua user" else "Popup dimatikan", Toast.LENGTH_SHORT).show()
+        }
+    }) { Text(if (on) "📢 Hantar kepada semua" else "Simpan") }
 }
 
 @Composable

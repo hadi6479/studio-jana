@@ -92,7 +92,13 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
 
     /** Semak langganan sebelum jana: pakej tamat / koin habis -> popup langgan. */
     protected fun accountOk(): Boolean {
-        val a = my.studiojana.net.ServerApi.account.value ?: return true
+        val srv = my.studiojana.net.ServerApi
+        // Belum log masuk -> minta log masuk / daftar dahulu
+        if (!srv.activated.value) {
+            srv.needLogin.value = true
+            return false
+        }
+        val a = srv.account.value ?: return true
         if (a.active) return true
         my.studiojana.net.ServerApi.blocked.value = my.studiojana.net.Blocked(
             when (a.reason) {
@@ -100,7 +106,7 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
                 "no_coins" -> "Koin anda telah habis. Sila tambah koin."
                 else -> "Kod anda tidak aktif. Hubungi admin."
             },
-            a.telegram, a.whatsapp
+            a.telegram, a.whatsapp, a.reason
         )
         return false
     }

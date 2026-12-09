@@ -29,6 +29,11 @@ data class Account(
     val costImage: Int,
     val telegram: String,
     val whatsapp: String,
+    val username: String = "",
+    val spentTotal: Int = 0,
+    val earnedTotal: Int = 0,
+    val totalUsed: Int = 0,
+    val createdAt: Long = 0,
 ) {
     companion object {
         fun from(o: JSONObject): Account {
@@ -38,14 +43,39 @@ data class Account(
                 o.optString("code"), o.optString("kind"), o.optInt("coins"), o.optLong("expires_at"),
                 o.optInt("daily_limit"), o.optInt("used_today"), o.optBoolean("active"), o.optString("reason"),
                 c.optInt("omni", 1), c.optInt("veo", 1), c.optInt("image", 1),
-                k.optString("telegram"), k.optString("whatsapp")
+                k.optString("telegram"), k.optString("whatsapp"),
+                o.optString("username"), o.optInt("spent_total"), o.optInt("earned_total"),
+                o.optInt("total_used"), o.optLong("created_at")
             )
         }
     }
 }
 
 /** Mesej "pakej tamat / koin habis" untuk dipaparkan dengan butang Telegram & WhatsApp. */
-data class Blocked(val message: String, val telegram: String, val whatsapp: String)
+data class Blocked(val message: String, val telegram: String, val whatsapp: String, val reason: String = "")
+
+/** Status roda Earn. */
+data class EarnState(
+    val spinsLeft: Int, val spinLimit: Int, val spinsToday: Int,
+    val streak: Int, val streakToday: Int, val bonusDay: Boolean, val daysToBonus: Int,
+    val wait: Int, val hasLinks: Boolean,
+) {
+    companion object {
+        fun from(o: JSONObject) = EarnState(
+            o.optInt("spins_left"), o.optInt("spin_limit"), o.optInt("spins_today"),
+            o.optInt("streak"), o.optInt("streak_today"), o.optBoolean("bonus_day"), o.optInt("days_to_bonus"),
+            o.optInt("wait"), o.optBoolean("has_links")
+        )
+    }
+}
+
+data class SpinResult(val id: String, val prize: Int, val link: String, val wait: Int)
+data class ClaimResult(val credited: Int, val message: String)
+data class LedgerItem(val delta: Int, val kind: String, val note: String, val at: Long)
+
+/** Mesej siaran admin kepada semua user. */
+data class Broadcast(val id: String, val title: String, val text: String, val btnLabel: String, val btnLink: String)
+data class AppConfig(val telegram: String, val whatsapp: String, val broadcast: Broadcast?)
 
 /**
  * Server Studio Jana (Cloudflare Worker). Semua API key berada di server;
@@ -65,6 +95,10 @@ object ServerApi {
     val account = MutableStateFlow<Account?>(null)
     val blocked = MutableStateFlow<Blocked?>(null)
     val activated = MutableStateFlow(false)
+    /** true = tunjuk popup log masuk / daftar. */
+    val needLogin = MutableStateFlow(false)
+    val earn = MutableStateFlow<EarnState?>(null)
+    val config = MutableStateFlow(AppConfig("", "", null))
 
     private lateinit var deviceId: String
 
@@ -80,6 +114,7 @@ object ServerApi {
     fun signOut() {
         Vault.put("srv_token", "")
         account.value = null
+        earn.value = null
         activated.value = false
     }
 
@@ -103,13 +138,17 @@ object ServerApi {
         if (r.isSuccessful && o.optBoolean("ok", true)) return
         val msg = o.optString("error").ifBlank { "Ralat server (HTTP ${r.code})" }
         when (r.code) {
-            401 -> if (o.optString("reason") == "unauthorized") signOut()
-            402, 429 -> {
+            401 -> if (o.optString("reason") == "unauthorized") {
+                signOut()
+                needLogin.value = true
+            }
+            402 -> {
                 val k = o.optJSONObject("contact") ?: JSONObject()
                 blocked.value = Blocked(
                     msg,
                     k.optString("telegram").ifBlank { account.value?.telegram.orEmpty() },
-                    k.optString("whatsapp").ifBlank { account.value?.whatsapp.orEmpty() }
+                    k.optString("whatsapp").ifBlank { account.value?.whatsapp.orEmpty() },
+                    o.optString("reason")
                 )
                 refreshQuietly()
             }
@@ -125,38 +164,86 @@ object ServerApi {
     fun get(path: String): JSONObject =
         http.newCall(Request.Builder().url(BASE + path).user().get().build()).execute().use { parse(it) }
 
-    /** Aktifkan app dengan kod. */
-    fun activate(code: String): Account {
-        val body = JSONObject().put("code", code.trim().uppercase()).put("device", deviceId)
-        val req = Request.Builder().url("$BASE/v1/activate").post(body.toString().toRequestBody(JSON)).build()
-        http.newCall(req).execute().use { r ->
-            val o = parse(r)
-            Vault.put("srv_token", o.optString("token"))
-            val a = Account.from(o)
-            account.value = a
-            activated.value = true
-            return a
+    private fun publicPost(path: String, body: JSONObject): JSONObject {
+        val req = Request.Builder().url(BASE + path).post(body.put("device", deviceId).toString().toRequestBody(JSON)).build()
+        return http.newCall(req).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            val o = try { JSONObject(text) } catch (e: Exception) { JSONObject().put("ok", false).put("error", "HTTP ${r.code}") }
+            if (!r.isSuccessful || !o.optBoolean("ok", true)) throw ApiException(r.code, o.optString("error").ifBlank { "HTTP ${r.code}" })
+            o
         }
     }
 
+    private fun signedIn(o: JSONObject): Account {
+        Vault.put("srv_token", o.optString("token"))
+        val a = Account.from(o)
+        account.value = a
+        activated.value = true
+        needLogin.value = false
+        refreshQuietly()
+        return a
+    }
+
+    /** Aktifkan app dengan kod. */
+    fun activate(code: String): Account =
+        signedIn(publicPost("/v1/activate", JSONObject().put("code", code.trim().uppercase())))
+
+    fun login(username: String, password: String): Account =
+        signedIn(publicPost("/v1/login", JSONObject().put("username", username.trim().lowercase()).put("password", password)))
+
+    fun signup(username: String, password: String): Account =
+        signedIn(publicPost("/v1/signup", JSONObject().put("username", username.trim().lowercase()).put("password", password)))
+
     /** Muat semula status langganan. */
     fun me(): Account {
-        val a = Account.from(get("/v1/me"))
+        val o = get("/v1/me")
+        val a = Account.from(o)
         account.value = a
+        o.optJSONObject("earn")?.let { earn.value = EarnState.from(it) }
         return a
+    }
+
+    fun history(): List<LedgerItem> {
+        val a = get("/v1/history").optJSONArray("items") ?: return emptyList()
+        return List(a.length()) {
+            val i = a.getJSONObject(it)
+            LedgerItem(i.optInt("delta"), i.optString("kind"), i.optString("note"), i.optLong("created_at"))
+        }
+    }
+
+    fun spin(): SpinResult {
+        val o = postJson("/v1/earn/spin", JSONObject())
+        o.optJSONObject("earn")?.let { earn.value = EarnState.from(it) }
+        return SpinResult(o.optString("spin_id"), o.optInt("prize"), o.optString("link"), o.optInt("wait"))
+    }
+
+    fun claim(spinId: String, verified: Boolean): ClaimResult {
+        val o = postJson("/v1/earn/claim", JSONObject().put("spin_id", spinId).put("verified", verified))
+        o.optJSONObject("account")?.let { account.value = Account.from(it) }
+        o.optJSONObject("earn")?.let { earn.value = EarnState.from(it) }
+        return ClaimResult(o.optInt("credited"), o.optString("message"))
+    }
+
+    /** Tetapan awam: hubungan admin + mesej siaran (tidak perlu log masuk). */
+    fun loadConfig(): AppConfig {
+        http.newCall(Request.Builder().url("$BASE/v1/config").get().build()).execute().use { r ->
+            val o = JSONObject(r.body?.string().orEmpty())
+            val b = o.optJSONObject("broadcast")
+            val c = AppConfig(
+                o.optString("telegram"), o.optString("whatsapp"),
+                b?.let { Broadcast(it.optString("id"), it.optString("title"), it.optString("text"), it.optString("btn_label"), it.optString("btn_link")) }
+            )
+            config.value = c
+            return c
+        }
     }
 
     fun refreshQuietly() {
         Thread { runCatching { me() } }.start()
     }
 
-    /** Hubungan admin (boleh dipanggil sebelum aktivasi). */
-    fun contact(): Pair<String, String> {
-        http.newCall(Request.Builder().url("$BASE/v1/contact").get().build()).execute().use { r ->
-            val o = JSONObject(r.body?.string().orEmpty())
-            return o.optString("telegram") to o.optString("whatsapp")
-        }
-    }
+    /** Hubungan admin (boleh dipanggil sebelum log masuk). */
+    fun contact(): Pair<String, String> = loadConfig().let { it.telegram to it.whatsapp }
 
     // ---------- admin ----------
 

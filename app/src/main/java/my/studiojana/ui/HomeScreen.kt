@@ -44,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -71,6 +73,7 @@ fun HomeScreen(
     onGallery: () -> Unit,
     onHot: () -> Unit,
     onSettings: () -> Unit,
+    onEarn: () -> Unit = {},
 ) {
     var showCats by remember { mutableStateOf(false) }
     val done = items.filter { it.status == Status.DONE && it.filePath != null }.sortedByDescending { it.createdAt }
@@ -147,6 +150,31 @@ fun HomeScreen(
             InfoPill("🎬 ${done.count { it.isVideo }} video")
             InfoPill("🖼️ ${done.count { !it.isVideo }} gambar")
             if (active > 0) InfoPill("⏳ $active sedang dijana")
+        }
+
+        // ---- earn koin (roda) ----
+        run {
+            val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "earn")
+            val spin by t.animateFloat(
+                0f, 360f,
+                androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(4000, easing = androidx.compose.animation.core.LinearEasing)),
+                label = "spin"
+            )
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                    .background(Brand.tile(Color(0xFF4C1D95), Color(0xFFBE185D)))
+                    .border(1.dp, Brand.glowBorder, RoundedCornerShape(20.dp))
+                    .clickable(onClick = onEarn).padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("🎡", fontSize = 30.sp, modifier = Modifier.graphicsLayer { rotationZ = spin })
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Earn koin percuma", fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Pusing roda setiap hari · hari ke-5 berpeluang 5 koin", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+                }
+                Text("›", fontSize = 24.sp, color = Color.White)
+            }
         }
 
         // ---- produk hot ----

@@ -47,7 +47,70 @@ const DEFAULTS = {
   prompt_model: "gemini-3.1-flash-lite",
   telegram: "",
   whatsapp: "",
+  // Earn (roda)
+  spin_limit: "3",      // pusingan sehari
+  earn_links: "",       // satu pautan setiap baris (Shopee / TikTok / laman web)
+  earn_wait: "15",      // saat minimum di pautan sebelum boleh tuntut
+  p_one: "45",          // % peluang dapat 1 koin (selebihnya 0)
+  p_five: "25",         // % peluang dapat 5 koin pada hari ke-5 berturut-turut
+  signup_coins: "0",    // koin percuma untuk akaun baru
+  // Mesej siaran
+  bc_id: "0", bc_on: "0", bc_title: "", bc_text: "", bc_btn_label: "", bc_btn_link: "",
 };
+
+const yesterday = () => new Date(Date.now() + 8 * 3600000 - DAY).toISOString().slice(0, 10);
+
+// ---------- skema (migrasi automatik) ----------
+
+let schemaOk = false;
+async function ensureSchema(env) {
+  if (schemaOk) return;
+  const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
+  if (v && +v.v >= 2) { schemaOk = true; return; }
+  const cols = [
+    "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
+    "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
+    "streak INTEGER NOT NULL DEFAULT 0", "streak_day TEXT NOT NULL DEFAULT ''",
+    "spins_day TEXT NOT NULL DEFAULT ''", "spins_today INTEGER NOT NULL DEFAULT 0",
+    "links_used TEXT NOT NULL DEFAULT ''", "link_ptr INTEGER NOT NULL DEFAULT 0",
+  ];
+  for (const c of cols) {
+    try { await env.DB.prepare("ALTER TABLE codes ADD COLUMN " + c).run(); } catch (_) {}
+  }
+  const stmts = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS codes_user ON codes(username)",
+    "CREATE INDEX IF NOT EXISTS codes_device ON codes(device)",
+    "CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, delta INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ledger_code ON ledger(code, created_at)",
+    "CREATE TABLE IF NOT EXISTS spins (id TEXT PRIMARY KEY, code TEXT NOT NULL, prize INTEGER NOT NULL, link TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)",
+  ];
+  for (const q of stmts) await env.DB.prepare(q).run();
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '2') ON CONFLICT(k) DO UPDATE SET v = '2'").run();
+  schemaOk = true;
+}
+
+async function ledger(env, code, delta, kind, note) {
+  await env.DB.prepare("INSERT INTO ledger(code, delta, kind, note, created_at) VALUES(?, ?, ?, ?, ?)")
+    .bind(code, delta, kind, note || "", Date.now()).run();
+}
+
+// ---------- kata laluan user (PBKDF2) ----------
+
+async function pbkdf2(pw, saltHex) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+  const salt = new Uint8Array(saltHex.match(/../g).map((h) => parseInt(h, 16)));
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 20000 }, key, 256);
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function hashUserPw(pw) {
+  const salt = rand(16);
+  return salt + ":" + (await pbkdf2(pw, salt));
+}
+async function checkUserPw(pw, stored) {
+  if (!stored || !stored.includes(":")) return false;
+  const [salt, h] = stored.split(":");
+  return (await pbkdf2(pw, salt)) === h;
+}
 
 async function settings(env) {
   const { results } = await env.DB.prepare("SELECT k, v FROM settings").all();
@@ -82,8 +145,34 @@ function accountState(c, s) {
     reason,
     costs: { omni: +s.cost_omni, veo: +s.cost_veo, image: +s.cost_image },
     contact: { telegram: s.telegram, whatsapp: s.whatsapp },
+    username: c.username || "",
+    spent_total: c.spent_total || 0,
+    earned_total: c.earned_total || 0,
+    total_used: c.total_used || 0,
+    created_at: c.activated_at || c.created_at || 0,
   };
 }
+
+function earnState(c, s) {
+  const d = today();
+  const links = earnLinks(s);
+  const used = c.spins_day === d ? c.spins_today : 0;
+  const usedLinks = c.spins_day === d && c.links_used ? c.links_used.split(",").filter(Boolean).length : 0;
+  const limit = Math.max(parseInt(s.spin_limit) || 0, 0);
+  let left = Math.max(limit - used, 0);
+  if (links.length) left = Math.min(left, Math.max(links.length - usedLinks, 0));
+  // streak semasa (kalau belum pusing hari ini, kira apa jadi bila pusing)
+  const live = c.streak_day === d || c.streak_day === yesterday() ? c.streak || 0 : 0;
+  const next = c.streak_day === d ? live : live + 1;
+  return {
+    ok: true, spins_left: left, spin_limit: limit, spins_today: used,
+    streak: live, streak_today: next, bonus_day: next % 5 === 0 && used === 0,
+    days_to_bonus: (5 - (next % 5)) % 5,
+    wait: Math.max(parseInt(s.earn_wait) || 0, 0), has_links: links.length > 0,
+  };
+}
+
+const earnLinks = (s) => String(s.earn_links || "").split(/\r?\n/).map((x) => x.trim()).filter((x) => /^https?:\/\//i.test(x));
 
 async function auth(req, env) {
   const t = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
@@ -91,11 +180,14 @@ async function auth(req, env) {
   if (!t || !dev) return null;
   const c = await env.DB.prepare("SELECT * FROM codes WHERE token = ?").bind(t).first();
   if (!c || c.device !== dev) return null;
+  if (Date.now() - (c.last_seen || 0) > 10 * 60000) {
+    await env.DB.prepare("UPDATE codes SET last_seen = ? WHERE code = ?").bind(Date.now(), c.code).run();
+  }
   return c;
 }
 
 /** Tolak kos. Pulang null kalau berjaya, atau Response ralat (402/429). */
-async function charge(env, c, cost, s) {
+async function charge(env, c, cost, s, label) {
   const st = accountState(c, s);
   if (!st.active) {
     return err(402, st.reason === "expired" ? "Pakej anda telah tamat. Sila langgan semula."
@@ -111,26 +203,29 @@ async function charge(env, c, cost, s) {
   }
   if (c.kind === "coins") {
     const r = await env.DB.prepare(
-      "UPDATE codes SET coins = coins - ?1, total_used = total_used + 1, " +
+      "UPDATE codes SET coins = coins - ?1, total_used = total_used + 1, spent_total = spent_total + ?1, " +
       "used_today = CASE WHEN used_day = ?2 THEN used_today + 1 ELSE 1 END, used_day = ?2 " +
       "WHERE code = ?3 AND coins >= ?1"
     ).bind(cost, day, c.code).run();
     if (!r.meta.changes) {
       return err(402, `Koin tidak cukup (perlu ${cost}). Sila tambah koin.`, { reason: "no_coins", contact: st.contact });
     }
+    await ledger(env, c.code, -cost, "spend", label);
   } else {
     await env.DB.prepare(
       "UPDATE codes SET total_used = total_used + 1, " +
       "used_today = CASE WHEN used_day = ?1 THEN used_today + 1 ELSE 1 END, used_day = ?1 WHERE code = ?2"
     ).bind(day, c.code).run();
+    await ledger(env, c.code, 0, "spend", label + " (unlimited)");
   }
   return null;
 }
 
 async function refund(env, code, cost, kind) {
   if (kind === "coins") {
-    await env.DB.prepare("UPDATE codes SET coins = coins + ?, used_today = MAX(used_today - 1, 0) WHERE code = ?")
+    await env.DB.prepare("UPDATE codes SET coins = coins + ?1, spent_total = MAX(spent_total - ?1, 0), used_today = MAX(used_today - 1, 0) WHERE code = ?2")
       .bind(cost, code).run();
+    await ledger(env, code, cost, "refund", "Pulangan (jana gagal)");
   } else {
     await env.DB.prepare("UPDATE codes SET used_today = MAX(used_today - 1, 0) WHERE code = ?").bind(code).run();
   }
@@ -158,6 +253,138 @@ async function activate(req, env) {
   return json({ ...accountState({ ...c, device: dev, token, expires_at: expires }, s), token });
 }
 
+const USER_RE = /^[a-z0-9_.]{3,20}$/;
+
+async function signup(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const u = String(b.username || "").trim().toLowerCase();
+  const pw = String(b.password || "");
+  const dev = String(b.device || "").trim();
+  if (!USER_RE.test(u)) return err(400, "Nama pengguna 3–20 aksara (huruf kecil, nombor, _ atau .)");
+  if (pw.length < 6) return err(400, "Kata laluan sekurang-kurangnya 6 aksara");
+  if (!dev) return err(400, "Peranti tidak dikenali");
+  const owned = await env.DB.prepare("SELECT username FROM codes WHERE device = ? AND username IS NOT NULL LIMIT 1").bind(dev).first();
+  if (owned) return err(409, `Telefon ini sudah ada akaun (${owned.username}). Sila log masuk.`);
+  const exists = await env.DB.prepare("SELECT 1 FROM codes WHERE username = ?").bind(u).first();
+  if (exists) return err(409, "Nama pengguna sudah diambil");
+  const s = await settings(env);
+  const coins = Math.max(parseInt(s.signup_coins) || 0, 0);
+  const code = "U-" + newCode().slice(3);
+  const token = rand(24);
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO codes(code, kind, coins, created_at, activated_at, device, token, username, pw_hash, last_seen) VALUES(?, 'coins', ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(code, coins, now, now, dev, token, u, await hashUserPw(pw), now).run();
+  if (coins > 0) await ledger(env, code, coins, "bonus", "Bonus akaun baru");
+  const c = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(code).first();
+  return json({ ...accountState(c, s), token });
+}
+
+async function login(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const u = String(b.username || "").trim().toLowerCase();
+  const pw = String(b.password || "");
+  const dev = String(b.device || "").trim();
+  if (!u || !pw || !dev) return err(400, "Masukkan nama pengguna dan kata laluan");
+  const c = await env.DB.prepare("SELECT * FROM codes WHERE username = ?").bind(u).first();
+  if (!c || !(await checkUserPw(pw, c.pw_hash))) {
+    await new Promise((r) => setTimeout(r, 800));
+    return err(401, "Nama pengguna atau kata laluan salah");
+  }
+  if (c.status !== "active") return err(403, "Akaun ini telah dinyahaktifkan. Hubungi admin.");
+  if (c.device && c.device !== dev) return err(409, "Akaun ini terikat pada telefon lain. Hubungi admin untuk tukar telefon.");
+  const token = c.token || rand(24);
+  await env.DB.prepare("UPDATE codes SET device = ?, token = ?, last_seen = ? WHERE code = ?").bind(dev, token, Date.now(), c.code).run();
+  const s = await settings(env);
+  return json({ ...accountState({ ...c, device: dev, token }, s), token });
+}
+
+async function history(env, c) {
+  const { results } = await env.DB.prepare(
+    "SELECT delta, kind, note, created_at FROM ledger WHERE code = ? ORDER BY id DESC LIMIT 150"
+  ).bind(c.code).all();
+  return json({ ok: true, items: results });
+}
+
+async function spin(env, c) {
+  const s = await settings(env);
+  if (c.status !== "active") return err(403, "Akaun dinyahaktifkan");
+  const st = earnState(c, s);
+  if (st.spins_left <= 0) return err(429, "Pusingan hari ini sudah habis. Datang lagi esok!", { reason: "spin_limit" });
+  const d = today();
+  const first = c.spins_day !== d;
+  const used = first ? 0 : c.spins_today;
+  const streak = first ? st.streak_today : c.streak || 1;
+
+  // pilih pautan seterusnya ikut urutan, tak ulang dalam hari yang sama
+  const links = earnLinks(s);
+  const usedIdx = first ? [] : String(c.links_used || "").split(",").filter(Boolean).map(Number);
+  let link = "", idx = -1, ptr = c.link_ptr || 0;
+  if (links.length) {
+    for (let k = 0; k < links.length; k++) {
+      const i = (ptr + k) % links.length;
+      if (!usedIdx.includes(i)) { idx = i; break; }
+    }
+    if (idx < 0) return err(429, "Semua pautan hari ini sudah dilawati. Datang lagi esok!", { reason: "spin_limit" });
+    link = links[idx];
+    ptr = idx + 1;
+  }
+
+  // keputusan roda (ditentukan server)
+  const r = new Uint32Array(2);
+  crypto.getRandomValues(r);
+  const roll = (r[0] % 10000) / 100; // 0–99.99
+  let prize = 0;
+  if (streak % 5 === 0 && used === 0 && roll < Math.min(Math.max(parseFloat(s.p_five) || 0, 0), 100)) prize = 5;
+  else if ((r[1] % 10000) / 100 < Math.min(Math.max(parseFloat(s.p_one) || 0, 0), 100)) prize = 1;
+
+  const newUsed = [...usedIdx, ...(idx >= 0 ? [idx] : [])].join(",");
+  const upd = await env.DB.prepare(
+    "UPDATE codes SET spins_day = ?1, spins_today = ?2, streak = ?3, streak_day = ?1, links_used = ?4, link_ptr = ?5 " +
+    "WHERE code = ?6 AND spins_day = ?7 AND spins_today = ?8"
+  ).bind(d, used + 1, streak, newUsed, ptr, c.code, c.spins_day, c.spins_today).run();
+  if (!upd.meta.changes) return err(409, "Cuba lagi");
+
+  const id = rand(12);
+  await env.DB.prepare("INSERT INTO spins(id, code, prize, link, created_at) VALUES(?, ?, ?, ?, ?)")
+    .bind(id, c.code, prize, link, Date.now()).run();
+  const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
+  return json({ ok: true, spin_id: id, prize, link, wait: st.wait, earn: earnState(fresh, s) });
+}
+
+async function claim(req, env, c) {
+  const b = await req.json().catch(() => ({}));
+  const sp = await env.DB.prepare("SELECT * FROM spins WHERE id = ?").bind(String(b.spin_id || "")).first();
+  if (!sp || sp.code !== c.code) return err(404, "Pusingan tidak dijumpai");
+  if (sp.claimed !== 0) return err(409, "Pusingan ini sudah dituntut");
+  const s = await settings(env);
+  const wait = Math.max(parseInt(s.earn_wait) || 0, 0);
+  const elapsed = Date.now() - sp.created_at;
+  let fail = "";
+  if (!b.verified) fail = "Anda keluar sebelum halaman habis dimuatkan.";
+  else if (sp.link && elapsed < wait * 1000 - 1000) fail = `Perlu tunggu sekurang-kurangnya ${wait} saat di pautan.`;
+  else if (elapsed > 30 * 60000) fail = "Tempoh tuntutan sudah tamat.";
+  const ok = !fail;
+  const upd = await env.DB.prepare("UPDATE spins SET claimed = ? WHERE id = ? AND claimed = 0").bind(ok ? 1 : -1, sp.id).run();
+  if (!upd.meta.changes) return err(409, "Pusingan ini sudah dituntut");
+  if (ok && sp.prize > 0) {
+    await env.DB.prepare("UPDATE codes SET coins = coins + ?1, earned_total = earned_total + ?1 WHERE code = ?2").bind(sp.prize, c.code).run();
+    await ledger(env, c.code, sp.prize, "earn", "Putar roda");
+  }
+  const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
+  return json({ ok: true, credited: ok ? sp.prize : 0, message: fail, account: accountState(fresh, s), earn: earnState(fresh, s) });
+}
+
+function publicConfig(s) {
+  return {
+    ok: true,
+    telegram: s.telegram, whatsapp: s.whatsapp,
+    broadcast: s.bc_on === "1" && (s.bc_title || s.bc_text) ? {
+      id: s.bc_id, title: s.bc_title, text: s.bc_text, btn_label: s.bc_btn_label, btn_link: s.bc_btn_link,
+    } : null,
+  };
+}
+
 async function proxyNexabot(env, path, req) {
   const s = await settings(env);
   if (!s.nx_key) return err(503, "Server belum ada API key. Hubungi admin.");
@@ -172,7 +399,7 @@ async function video(req, env, c, url) {
   const model = url.searchParams.get("model") === "veo" ? "veo" : "omni";
   const s = await settings(env);
   const cost = Math.max(0, parseInt(model === "veo" ? s.cost_veo : s.cost_omni) || 0);
-  const denied = await charge(env, c, cost, s);
+  const denied = await charge(env, c, cost, s, model === "veo" ? "Video Veo 3.1" : "Video Omni");
   if (denied) return denied;
   let r;
   try {
@@ -217,7 +444,7 @@ async function videoStatus(env, c, model, id, download) {
 async function image(req, env, c) {
   const s = await settings(env);
   const cost = Math.max(0, parseInt(s.cost_image) || 0);
-  const denied = await charge(env, c, cost, s);
+  const denied = await charge(env, c, cost, s, "Gambar AI");
   if (denied) return denied;
   let r;
   try {
@@ -273,8 +500,13 @@ async function admin(req, env, url, parts) {
   if (what === "settings") {
     if (req.method === "POST") {
       const b = await req.json().catch(() => ({}));
-      for (const k of ["nx_key", "gemini_key", "telegram", "whatsapp", "cost_omni", "cost_veo", "cost_image", "prompt_model"]) {
+      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model",
+        "spin_limit", "earn_wait", "p_one", "p_five", "signup_coins"]) {
         if (b[k] !== undefined && String(b[k]).trim() !== "") await setSetting(env, k, String(b[k]).trim());
+      }
+      // medan yang boleh dikosongkan
+      for (const k of ["telegram", "whatsapp", "earn_links"]) {
+        if (b[k] !== undefined) await setSetting(env, k, String(b[k]).trim());
       }
       return json({ ok: true });
     }
@@ -283,6 +515,37 @@ async function admin(req, env, url, parts) {
       nx_key: mask(s.nx_key), gemini_key: mask(s.gemini_key),
       telegram: s.telegram, whatsapp: s.whatsapp,
       cost_omni: +s.cost_omni, cost_veo: +s.cost_veo, cost_image: +s.cost_image, prompt_model: s.prompt_model,
+      spin_limit: +s.spin_limit, earn_wait: +s.earn_wait, p_one: +s.p_one, p_five: +s.p_five,
+      signup_coins: +s.signup_coins, earn_links: s.earn_links,
+      bc_on: s.bc_on === "1", bc_title: s.bc_title, bc_text: s.bc_text, bc_btn_label: s.bc_btn_label, bc_btn_link: s.bc_btn_link,
+    });
+  }
+
+  if (what === "broadcast" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    await setSetting(env, "bc_title", String(b.title || "").trim());
+    await setSetting(env, "bc_text", String(b.text || "").trim());
+    await setSetting(env, "bc_btn_label", String(b.btn_label || "").trim());
+    await setSetting(env, "bc_btn_link", String(b.btn_link || "").trim());
+    await setSetting(env, "bc_on", b.on ? "1" : "0");
+    if (b.on) await setSetting(env, "bc_id", String(Date.now())); // id baru = popup keluar semula pada semua user
+    return json({ ok: true });
+  }
+
+  if (what === "stats") {
+    const now = Date.now(), d = today();
+    const q = async (sql, ...a) => (await env.DB.prepare(sql).bind(...a).first()) || {};
+    const total = await q("SELECT COUNT(*) n FROM codes WHERE activated_at > 0");
+    const day = await q("SELECT COUNT(*) n FROM codes WHERE last_seen > ?", now - DAY);
+    const week = await q("SELECT COUNT(*) n FROM codes WHERE last_seen > ?", now - 7 * DAY);
+    const signups = await q("SELECT COUNT(*) n FROM codes WHERE username IS NOT NULL");
+    const spent = await q("SELECT COALESCE(SUM(spent_total),0) n FROM codes");
+    const earned = await q("SELECT COALESCE(SUM(earned_total),0) n FROM codes");
+    const spinsToday = await q("SELECT COALESCE(SUM(spins_today),0) n FROM codes WHERE spins_day = ?", d);
+    const jobsToday = await q("SELECT COUNT(*) n FROM ledger WHERE kind = 'spend' AND created_at > ?", now - DAY);
+    return json({
+      ok: true, users_total: total.n || 0, active_24h: day.n || 0, active_7d: week.n || 0, signups: signups.n || 0,
+      coins_spent: spent.n || 0, coins_earned: earned.n || 0, spins_today: spinsToday.n || 0, jobs_24h: jobsToday.n || 0,
     });
   }
 
@@ -301,10 +564,17 @@ async function admin(req, env, url, parts) {
   }
 
   if (what === "codes") {
-    const code = parts[3] ? decodeURIComponent(parts[3]).toUpperCase() : "";
+    let code = parts[3] ? decodeURIComponent(parts[3]).toUpperCase() : "";
+    if (code) {
+      const byUser = await env.DB.prepare("SELECT code FROM codes WHERE username = ?").bind(code.toLowerCase()).first();
+      if (byUser) code = byUser.code;
+    }
     if (!code && req.method === "GET") {
-      const { results } = await env.DB.prepare("SELECT * FROM codes ORDER BY created_at DESC LIMIT 500").all();
-      return json({ ok: true, codes: results.map((c) => ({ ...accountState(c, s), note: c.note, status: c.status, device: c.device ? "terikat" : "", activated_at: c.activated_at, total_used: c.total_used, days: c.days, created_at: c.created_at })) });
+      const qs = (url.searchParams.get("q") || "").trim();
+      const { results } = qs
+        ? await env.DB.prepare("SELECT * FROM codes WHERE code LIKE ?1 OR username LIKE ?1 OR note LIKE ?1 ORDER BY created_at DESC LIMIT 500").bind("%" + qs + "%").all()
+        : await env.DB.prepare("SELECT * FROM codes ORDER BY created_at DESC LIMIT 500").all();
+      return json({ ok: true, codes: results.map((c) => ({ ...accountState(c, s), note: c.note, status: c.status, device: c.device ? "terikat" : "", activated_at: c.activated_at, total_used: c.total_used, days: c.days, created_at: c.created_at, last_seen: c.last_seen || 0 })) });
     }
     if (!code && req.method === "POST") {
       const b = await req.json().catch(() => ({}));
@@ -324,6 +594,7 @@ async function admin(req, env, url, parts) {
     }
     if (code && req.method === "DELETE") {
       await env.DB.prepare("DELETE FROM codes WHERE code = ?").bind(code).run();
+      await env.DB.prepare("DELETE FROM ledger WHERE code = ?").bind(code).run();
       return json({ ok: true });
     }
     if (code && req.method === "POST") {
@@ -333,7 +604,9 @@ async function admin(req, env, url, parts) {
       const n = parseInt(b.value) || 0;
       switch (b.action) {
         case "add_coins":
-          await env.DB.prepare("UPDATE codes SET coins = MAX(coins + ?, 0) WHERE code = ?").bind(n, code).run(); break;
+          await env.DB.prepare("UPDATE codes SET coins = MAX(coins + ?, 0) WHERE code = ?").bind(n, code).run();
+          if (n) await ledger(env, code, n, "admin", n > 0 ? "Tambahan daripada admin" : "Ditolak oleh admin");
+          break;
         case "add_days": {
           const base = c.expires_at && c.expires_at > Date.now() ? c.expires_at : Date.now();
           if (c.activated_at) {
@@ -370,17 +643,24 @@ export default {
     const parts = url.pathname.split("/").filter(Boolean); // ["v1", ...]
     try {
       if (parts[0] !== "v1") return json({ ok: true, name: "Studio Jana API" });
+      await ensureSchema(env);
       if (parts[1] === "admin") return await admin(req, env, url, parts);
       if (parts[1] === "activate" && req.method === "POST") return await activate(req, env);
-      if (parts[1] === "contact") {
-        const s = await settings(env);
-        return json({ ok: true, telegram: s.telegram, whatsapp: s.whatsapp });
-      }
+      if (parts[1] === "signup" && req.method === "POST") return await signup(req, env);
+      if (parts[1] === "login" && req.method === "POST") return await login(req, env);
+      if (parts[1] === "contact" || parts[1] === "config") return json(publicConfig(await settings(env)));
 
       const c = await auth(req, env);
-      if (!c) return err(401, "Sila aktifkan app dengan kod anda", { reason: "unauthorized" });
+      if (!c) return err(401, "Sila log masuk dahulu", { reason: "unauthorized" });
 
-      if (parts[1] === "me") return json(accountState(c, await settings(env)));
+      if (parts[1] === "me") {
+        const s = await settings(env);
+        return json({ ...accountState(c, s), earn: earnState(c, s) });
+      }
+      if (parts[1] === "history") return await history(env, c);
+      if (parts[1] === "earn" && !parts[2]) return json(earnState(c, await settings(env)));
+      if (parts[1] === "earn" && parts[2] === "spin" && req.method === "POST") return await spin(env, c);
+      if (parts[1] === "earn" && parts[2] === "claim" && req.method === "POST") return await claim(req, env, c);
       if (parts[1] === "video" && req.method === "POST" && !parts[2]) return await video(req, env, c, url);
       if (parts[1] === "video" && parts[2] && parts[3]) return await videoStatus(env, c, parts[2], parts[3], parts[4] === "download");
       if (parts[1] === "image" && req.method === "POST") return await image(req, env, c);

@@ -89,6 +89,10 @@ fun SettingsScreen() {
     ) {
         if (admin) AdminPanel()
 
+        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp)) { my.studiojana.PermissionsSection() }
+        }
+
         SectionTitle("Proses video selepas siap")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Besarkan ke 1080p (720p jadi 1080p)", Modifier.weight(1f))

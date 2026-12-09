@@ -97,26 +97,23 @@ fun MainScreen() {
     // Gambar dikongsi dari app lain -> terus ke skrin Video
     LaunchedEffect(shared) { if (shared.isNotEmpty()) tab = 0 }
 
-    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
-
     // Sesi admin tamat bila keluar dari Tetapan
     LaunchedEffect(tab) { if (tab != 3) my.studiojana.net.ServerApi.adminLock() }
-    PermissionGate()
+    // Tiada log masuk wajib: terus ke menu utama. Popup log masuk keluar bila perlu.
     val activated by my.studiojana.net.ServerApi.activated.collectAsStateWithLifecycle()
     LaunchedEffect(activated) { if (activated) my.studiojana.net.ServerApi.refreshQuietly() }
-    if (!activated) {
-        my.studiojana.ui.ActivationScreen()
-        return
+    val goto by my.studiojana.ui.AppNav.go.collectAsStateWithLifecycle()
+    LaunchedEffect(goto) {
+        goto?.let { tab = it; my.studiojana.ui.AppNav.go.value = null }
     }
+    my.studiojana.ui.LoginDialog()
     my.studiojana.ui.BlockedDialog()
+    my.studiojana.ui.BroadcastDialog()
 
     // Butang Back: kembali ke Utama dulu
     androidx.activity.compose.BackHandler(enabled = tab != 5) { tab = 5 }
 
-    val titles = listOf("Jana Video AI", "Jana Gambar AI", "Galeri", "Tetapan", "Produk Hot", "")
+    val titles = listOf("Jana Video AI", "Jana Gambar AI", "Galeri", "Tetapan", "Produk Hot", "", "🎡 Earn Koin", "Akaun Saya")
     Box(Modifier.fillMaxSize().background(my.studiojana.ui.Brand.background)) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -183,12 +180,14 @@ fun MainScreen() {
                     5 -> my.studiojana.ui.HomeScreen(
                         items,
                         onVideo = { tab = 0 }, onImage = { tab = 1 }, onGallery = { tab = 2 },
-                        onHot = { tab = 4 }, onSettings = { tab = 3 }
+                        onHot = { tab = 4 }, onSettings = { tab = 3 }, onEarn = { tab = 6 }
                     )
                     0 -> VideoScreen()
                     1 -> ImageScreen()
                     2 -> GalleryScreen(items)
                     4 -> HotScreen()
+                    6 -> my.studiojana.ui.EarnScreen()
+                    7 -> my.studiojana.ui.AccountScreen()
                     else -> SettingsScreen()
                 }
             }
@@ -198,11 +197,11 @@ fun MainScreen() {
 
 
 /**
- * Popup wajib semasa masuk app: Accessibility (Produk Hot & Draf TikTok) dan notifikasi
- * mesti dihidupkan. Tidak boleh ditutup selagi belum diaktifkan.
+ * Kebenaran app (dalam Tetapan user): notifikasi & Accessibility (Produk Hot / Draf TikTok).
+ * Tidak lagi dipaksa semasa buka app.
  */
 @Composable
-fun PermissionGate() {
+fun PermissionsSection() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun notifOk() = Build.VERSION.SDK_INT < 33 ||
         androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -221,53 +220,38 @@ fun PermissionGate() {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notif = notifOk() }
-    if (acc && notif) return
-
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = {},
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = false, dismissOnClickOutside = false
-        ),
-        title = { Text("Aktifkan kebenaran dulu") },
-        text = {
-            androidx.compose.foundation.layout.Column(
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
-            ) {
-                Text("Studio Jana perlukan kebenaran ini sebelum boleh digunakan:")
-                Text((if (notif) "✅" else "⬜") + " Notifikasi — status video siap")
-                Text((if (acc) "✅" else "⬜") + " Accessibility \"Studio Jana · Produk Hot\" — Produk Hot & Draf TikTok auto")
-                if (!acc) {
-                    Text(
-                        "Cara: Buka Tetapan Accessibility › Downloaded apps › Studio Jana · Produk Hot › hidupkan.\n" +
-                            "Kalau suis kelabu: Tetapan App › ⋮ › Allow restricted settings, kemudian cuba lagi.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+    androidx.compose.foundation.layout.Column(
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Kebenaran app", style = MaterialTheme.typography.titleMedium)
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text((if (notif) "✅" else "⬜") + " Notifikasi — status video siap", modifier = Modifier.weight(1f))
+            if (!notif && Build.VERSION.SDK_INT >= 33) {
+                androidx.compose.material3.TextButton(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Benarkan") }
             }
-        },
-        confirmButton = {
-            androidx.compose.material3.Button(onClick = {
-                if (!notif && Build.VERSION.SDK_INT >= 33) {
-                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    ctx.startActivity(
-                        Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                }
-            }) { Text(if (!notif) "Benarkan notifikasi" else "Buka Tetapan Accessibility") }
-        },
-        dismissButton = {
+        }
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text((if (acc) "✅" else "⬜") + " Accessibility — Produk Hot & Draf TikTok", modifier = Modifier.weight(1f))
             if (!acc) {
                 androidx.compose.material3.TextButton(onClick = {
                     ctx.startActivity(
-                        Intent(
-                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:" + ctx.packageName)
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                }) { Text("Tetapan App") }
+                }) { Text("Buka") }
             }
         }
-    )
+        if (!acc) {
+            Text(
+                "Tetapan Accessibility › Downloaded apps › Studio Jana · Produk Hot › hidupkan. " +
+                    "Kalau suis kelabu: Tetapan App › ⋮ › Allow restricted settings.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            androidx.compose.material3.TextButton(onClick = {
+                ctx.startActivity(
+                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }) { Text("Tetapan App") }
+        }
+    }
 }
