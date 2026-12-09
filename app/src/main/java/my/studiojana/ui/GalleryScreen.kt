@@ -5,6 +5,10 @@ import android.content.Intent
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +91,7 @@ fun GalleryScreen(all: List<MediaItem>) {
     var toDelete by remember { mutableStateOf<MediaItem?>(null) }
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<String>()) }
 
     fun saveAll(targets: List<MediaItem>) {
         if (targets.isEmpty() || saving) return
@@ -154,18 +159,40 @@ fun GalleryScreen(all: List<MediaItem>) {
                 contentPadding = PaddingValues(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
                 items(list, key = { it.id }) { item ->
                     MediaCard(
                         item = item,
+                        selected = item.id in selected,
+                        onToggle = { selected = if (item.id in selected) selected - item.id else selected + item.id },
                         onOpen = { if (item.status == Status.DONE) viewingId = item.id },
                         onDelete = { toDelete = item },
                         onRetry = { Jobs.retry(ctx, item) },
-                        onSave = { saveAll(listOf(item)) }
+                        onSave = { saveAll(listOf(item)) },
+                        onShare = { share(ctx, item) }
                     )
                 }
             }
+        }
+        val doneVideos = list.filter { it.isVideo && it.status == Status.DONE }
+        val sel = all.filter { it.id in selected && it.status == Status.DONE }
+        if (sel.isNotEmpty()) {
+            SelectionBar(
+                count = sel.size,
+                allVideos = doneVideos.size,
+                onSelectAll = { selected = selected + doneVideos.map { it.id } },
+                onClear = { selected = emptySet() },
+                onShare = { shareMany(ctx, sel) },
+                onTikTok = {
+                    val vids = sel.filter { it.isVideo }
+                    if (vids.isEmpty()) {
+                        Toast.makeText(ctx, "Pilih video (bukan gambar) untuk draf TikTok", Toast.LENGTH_SHORT).show()
+                    } else if (sendToTikTokDrafts(ctx, vids.map { it.id })) {
+                        selected = emptySet()
+                    }
+                }
+            )
         }
     }
 
@@ -175,7 +202,8 @@ fun GalleryScreen(all: List<MediaItem>) {
             viewing,
             onClose = { viewingId = null },
             onDelete = { toDelete = viewing },
-            onSave = { saveAll(listOf(viewing)) }
+            onSave = { saveAll(listOf(viewing)) },
+            onTikTok = { if (sendToTikTokDrafts(ctx, listOf(viewing.id))) viewingId = null }
         )
     }
 
@@ -204,13 +232,39 @@ fun GalleryScreen(all: List<MediaItem>) {
 @Composable
 private fun MediaCard(
     item: MediaItem,
+    selected: Boolean,
+    onToggle: () -> Unit,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetry: () -> Unit,
     onSave: () -> Unit,
+    onShare: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).background(Color(0xFF1E1E24))) {
+            if (item.status == Status.DONE) {
+                // tanda tick di bucu kanan atas untuk pilih
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(6.dp).size(30.dp).clip(CircleShape)
+                        .background(if (selected) Brand.Cyan else Color.Black.copy(alpha = 0.45f))
+                        .border(2.dp, Color.White, CircleShape)
+                        .clickable(onClick = onToggle)
+                        .zIndex(2f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) Icon(Icons.Default.Check, "Dipilih", tint = Color.Black, modifier = Modifier.size(20.dp))
+                }
+                if (item.options["tiktok"] == "1") {
+                    Text(
+                        "✓ Draf TikTok",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp).zIndex(2f)
+                            .clip(RoundedCornerShape(8.dp)).background(Color(0xCCFE2C55))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
             when {
                 item.status == Status.DONE && item.filePath != null -> {
                     AsyncImage(
@@ -286,7 +340,10 @@ private fun MediaCard(
                 modifier = Modifier.weight(1f)
             )
             if (item.status == Status.DONE) {
-                IconButton(onClick = onSave) {
+                IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Share, "Kongsi", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onSave, modifier = Modifier.size(36.dp)) {
                     if (item.options["saved"] == "1") {
                         Icon(Icons.Default.Check, "Sudah disimpan", tint = Brand.Cyan)
                     } else {
@@ -294,19 +351,59 @@ private fun MediaCard(
                     }
                 }
             }
-            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, "Padam") }
+            IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Delete, "Padam", modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+/** Bar bawah bila ada kad dipilih: Kongsi semua / Simpan ke draf TikTok. */
+@Composable
+private fun SelectionBar(
+    count: Int,
+    allVideos: Int,
+    onSelectAll: () -> Unit,
+    onClear: () -> Unit,
+    onShare: () -> Unit,
+    onTikTok: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 4.dp) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("$count dipilih", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                if (count < allVideos) TextButton(onClick = onSelectAll) { Text("Pilih semua video") }
+                TextButton(onClick = onClear) { Text("Batal") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
+                    Text("  Kongsi")
+                }
+                androidx.compose.material3.Button(
+                    onClick = onTikTok,
+                    modifier = Modifier.weight(1.4f),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color(0xFFFE2C55))
+                ) { Text("⬆ Draf TikTok (auto)", color = Color.White) }
+            }
         }
     }
 }
 
 @Composable
-private fun Viewer(item: MediaItem, onClose: () -> Unit, onDelete: () -> Unit, onSave: () -> Unit) {
+private fun Viewer(
+    item: MediaItem,
+    onClose: () -> Unit,
+    onDelete: () -> Unit,
+    onSave: () -> Unit,
+    onTikTok: () -> Unit,
+) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val path = item.filePath ?: return
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Color.Black) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (item.isVideo) {
                         AndroidView(
@@ -342,6 +439,7 @@ private fun Viewer(item: MediaItem, onClose: () -> Unit, onDelete: () -> Unit, o
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                         .clickable { clipboard.setText(AnnotatedString(item.prompt)) }
                 )
+                if (item.isVideo) CaptionBox(item, onTikTok)
                 Row(
                     Modifier.fillMaxWidth().padding(8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
@@ -378,4 +476,86 @@ private fun share(ctx: Context, item: MediaItem) {
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(send, "Kongsi"))
+}
+
+
+/** Caption + hashtag (Gemini) untuk TikTok — boleh salin atau jana semula. */
+@Composable
+private fun CaptionBox(item: MediaItem, onTikTok: () -> Unit) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    val cap = item.options["caption"].orEmpty()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        if (cap.isNotBlank()) {
+            Text(
+                cap,
+                color = Color(0xFFB4F0FF),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable {
+                    clipboard.setText(AnnotatedString(cap))
+                    Toast.makeText(ctx, "Caption disalin", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val c = withContext(Dispatchers.IO) {
+                            my.studiojana.net.GeminiApi.caption(
+                                item.inputs.map { File(it) }.filter { it.exists() },
+                                item.prompt, item.options["category"].orEmpty()
+                            )
+                        }
+                        my.studiojana.data.Library.update(item.id) { it.copy(options = it.options + ("caption" to c)) }
+                    } catch (e: Exception) {
+                        Toast.makeText(ctx, e.message ?: "Gagal jana caption", Toast.LENGTH_LONG).show()
+                    }
+                    busy = false
+                }
+            }) {
+                if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(if (cap.isBlank()) " ✨ Jana caption & hashtag" else " ✨ Jana semula", color = Brand.Cyan)
+            }
+            TextButton(onClick = onTikTok) { Text("⬆ Draf TikTok", color = Color(0xFFFE2C55)) }
+        }
+    }
+}
+
+private fun shareMany(ctx: Context, items: List<MediaItem>) {
+    val uris = ArrayList(items.mapNotNull { it.filePath?.let { p -> File(p) }?.takeIf { f -> f.exists() } }
+        .map { FileProvider.getUriForFile(ctx, ctx.packageName + ".files", it) })
+    if (uris.isEmpty()) return
+    if (uris.size == 1) {
+        share(ctx, items.first())
+        return
+    }
+    val allVideo = items.all { it.isVideo }
+    val allImage = items.none { it.isVideo }
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE)
+        .setType(if (allVideo) "video/*" else if (allImage) "image/*" else "*/*")
+        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    ctx.startActivity(Intent.createChooser(send, "Kongsi ${uris.size} fail"))
+}
+
+/** Hantar video ke draf TikTok melalui servis Accessibility (sama dengan tab Hot). */
+private fun sendToTikTokDrafts(ctx: Context, ids: List<String>): Boolean {
+    val svc = my.studiojana.hot.RankingService.instance
+    if (svc == null) {
+        Toast.makeText(
+            ctx,
+            "Hidupkan Accessibility \"Studio Jana · Produk Hot\" dulu (tab Hot > Hidupkan)",
+            Toast.LENGTH_LONG
+        ).show()
+        return false
+    }
+    Toast.makeText(ctx, "Menyimpan ${ids.size} video ke draf TikTok… jangan sentuh telefon", Toast.LENGTH_LONG).show()
+    svc.uploadDrafts(ids)
+    return true
 }

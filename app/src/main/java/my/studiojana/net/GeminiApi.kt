@@ -127,6 +127,29 @@ object GeminiApi {
     }
 
     /** Jana satu gambar. Pulangkan (bytes, mimeType). */
+    /**
+     * Caption TikTok mesra SEO + hashtag, ikut gambar produk dan skrip video.
+     * Contoh hasil: "Almari baju plastik 6 pintu… Tekan beg kuning! #almaribaju #rakbaju #tiktokshopmalaysia #fyp"
+     */
+    fun caption(images: List<File>, script: String, category: String): String {
+        val instr = "Anda pakar SEO TikTok Shop Malaysia. Berdasarkan gambar produk" +
+            (if (category.isNotBlank()) " (kategori/produk: $category)" else "") + " dan skrip video di bawah, " +
+            "tulis SATU caption TikTok dalam Bahasa Melayu santai:\n" +
+            "- 1 hingga 2 ayat pendek. Mulakan dengan nama/jenis produk menggunakan kata kunci yang orang Malaysia " +
+            "taip semasa mencari (contoh: 'rak kasut murah', 'almari baju plastik'), sebut 1 manfaat utama, " +
+            "dan akhiri dengan ajakan seperti 'Tekan beg kuning sekarang!'.\n" +
+            "- Kemudian 6 hingga 8 hashtag dalam satu baris: 3 hingga 4 hashtag khusus produk (Melayu dan Inggeris, " +
+            "tanpa jarak), dan selebihnya umum seperti #tiktokshopmalaysia #racuntiktok #fyp #promo.\n" +
+            "- Jumlah bawah 300 aksara. Boleh guna 1 hingga 2 emoji. Tulis caption sahaja, tanpa label atau tanda petik.\n" +
+            "Skrip video: " + script.substringAfterLast("she say:").take(600)
+        val p = JSONArray()
+        images.take(2).forEach { p.put(imagePart(it)) }
+        p.put(JSONObject().put("text", instr))
+        val out = textOf(call(Prefs.promptModel, request(p))).trim().trim('"', '\u201C', '\u201D', ' ', '\n')
+        if (out.isBlank()) throw ApiException(0, "Caption tiada jawapan, cuba lagi")
+        return out.take(2000)
+    }
+
     fun generateImage(prompt: String, images: List<File>, ratio: String): Pair<ByteArray, String> {
         val p = JSONArray()
         images.take(3).forEach { p.put(imagePart(it)) }

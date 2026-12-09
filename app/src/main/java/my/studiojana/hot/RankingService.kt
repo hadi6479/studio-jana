@@ -21,6 +21,8 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.mlkit.vision.common.InputImage
+import my.studiojana.data.Library
+import my.studiojana.net.GeminiApi
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.CancellationException
@@ -432,6 +434,153 @@ class RankingService : AccessibilityService() {
         waitTikTok(4000)
         delay(600)
         return got?.first
+    }
+
+    // ---------- simpan video ke draf TikTok ----------
+
+    /**
+     * Untuk setiap video: jana caption + hashtag (Gemini) kalau belum ada, kongsi ke TikTok,
+     * tekan Video > Next, isi penerangan, tekan "Drafts". TIDAK sekali-kali tekan "Post".
+     */
+    fun uploadDrafts(ids: List<String>) {
+        if (job != null) {
+            setStatus("Sedang sibuk — tunggu siap dulu.")
+            return
+        }
+        HotStore.armed.value = true
+        showOverlay()
+        startBtn?.text = "Henti"
+        HotStore.running.value = true
+        HotStore.clearLog()
+        job = scope.launch {
+            var ok = 0
+            try {
+                ids.forEachIndexed { i, id ->
+                    val item = Library.get(id) ?: return@forEachIndexed
+                    val f = File(item.filePath ?: return@forEachIndexed)
+                    if (!f.exists()) return@forEachIndexed
+                    var cap = item.options["caption"].orEmpty()
+                    if (cap.isBlank()) {
+                        setStatus("Caption ${i + 1}/${ids.size}…")
+                        cap = try {
+                            withContext(Dispatchers.IO) {
+                                GeminiApi.caption(
+                                    item.inputs.map { File(it) }.filter { it.exists() },
+                                    item.prompt, item.options["category"].orEmpty()
+                                )
+                            }
+                        } catch (e: Exception) {
+                            log("caption gagal: ${e.message}")
+                            fallbackCaption(item.options["category"].orEmpty())
+                        }
+                        Library.update(id) { it.copy(options = it.options + ("caption" to cap)) }
+                    }
+                    setStatus("Draf TikTok ${i + 1}/${ids.size}…")
+                    val saved = saveDraft(f, cap)
+                    log("draf ${i + 1}: ${if (saved) "OK" else "GAGAL"}")
+                    if (saved) {
+                        ok++
+                        Library.update(id) { it.copy(options = it.options + ("tiktok" to "1")) }
+                    }
+                    delay(2500)
+                }
+                setStatus("Siap! $ok/${ids.size} video disimpan ke draf TikTok.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("RALAT draf: ${e.message}")
+                setStatus("Ralat: ${e.message}")
+            } finally {
+                job = null
+                HotStore.running.value = false
+                startBtn?.text = "Mula"
+                packageManager.getLaunchIntentForPackage(packageName)
+                    ?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        }
+    }
+
+    private fun fallbackCaption(cat: String): String {
+        val tag = cat.lowercase().replace(Regex("[^a-z0-9]"), "")
+        return (if (cat.isNotBlank()) "$cat — " else "") + "jimat & berkualiti! Tekan beg kuning sekarang 🛒 " +
+            (if (tag.isNotBlank()) "#$tag " else "") + "#tiktokshopmalaysia #racuntiktok #fyp #promo"
+    }
+
+    /** Nod dari SEMUA tetingkap TikTok (helaian "Share on TikTok" bukan tetingkap aktif). */
+    private fun tiktokNodes(): List<AccessibilityNodeInfo> {
+        val roots = try {
+            windows.mapNotNull { it.root }.filter { it.packageName?.toString() in TIKTOK }
+        } catch (e: Exception) {
+            emptyList()
+        }.ifEmpty { listOfNotNull(rootInActiveWindow?.takeIf { it.packageName?.toString() in TIKTOK }) }
+        val out = ArrayList<AccessibilityNodeInfo>(400)
+        roots.forEach { root ->
+            val stack = ArrayDeque<AccessibilityNodeInfo>()
+            stack.add(root)
+            while (stack.isNotEmpty() && out.size < 4000) {
+                val n = stack.removeLast()
+                out += n
+                for (i in n.childCount - 1 downTo 0) n.getChild(i)?.let { stack.add(it) }
+            }
+        }
+        return out
+    }
+
+    private fun textIs(n: AccessibilityNodeInfo, vararg t: String): Boolean {
+        val x = n.text?.toString()?.trim() ?: return false
+        return t.any { x.equals(it, ignoreCase = true) }
+    }
+
+    private suspend fun saveDraft(f: File, caption: String): Boolean {
+        val pkg = TIKTOK.firstOrNull { packageManager.getLaunchIntentForPackage(it) != null } ?: return false
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("video/mp4")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .setPackage(pkg)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri("video", uri)
+        startActivity(send)
+
+        // 1) helaian "Share on TikTok": pilih Video (kadang terus ke editor)
+        val first = waitFor(15000) {
+            tiktokNodes().firstOrNull {
+                (textIs(it, "Video") && it.viewIdResourceName?.endsWith("qn5") == true) || textIs(it, "Next", "Seterusnya")
+            }
+        } ?: run { log("draf: helaian/editor TikTok tak muncul"); return false }
+        if (textIs(first, "Video")) {
+            click(first)
+            delay(1500)
+        }
+        // 2) editor: Next
+        val next = waitFor(20000) { tiktokNodes().firstOrNull { textIs(it, "Next", "Seterusnya") } }
+            ?: run { log("draf: butang Next tak jumpa"); return false }
+        click(next)
+        // 3) halaman siaran: isi penerangan
+        val edit = waitFor(15000) {
+            tiktokNodes().firstOrNull {
+                it.isEditable && (it.viewIdResourceName?.endsWith("hi9") == true ||
+                    (it.text?.toString() ?: "").contains("description", true) ||
+                    (it.text?.toString() ?: "").contains("penerangan", true))
+            } ?: tiktokNodes().firstOrNull { it.isEditable }
+        } ?: run { log("draf: kotak penerangan tak jumpa"); return false }
+        edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        delay(300)
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, caption)
+        }
+        edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        delay(1500)
+        // 4) Drafts (BUKAN Post)
+        val drafts = waitFor(6000) {
+            tiktokNodes().firstOrNull { textIs(it, "Drafts", "Draf", "Simpan ke draf") }
+        } ?: run { log("draf: butang Drafts tak jumpa"); return false }
+        click(drafts)
+        val done = waitFor(20000) {
+            if (tiktokNodes().none { textIs(it, "Drafts", "Draf", "Simpan ke draf") }) true else null
+        } == true
+        if (!done) log("draf: halaman tak tertutup selepas tekan Drafts")
+        return done
     }
 
     // ---------- navigasi automatik ke Product ranking ----------
