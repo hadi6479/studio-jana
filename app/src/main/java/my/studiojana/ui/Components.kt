@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material3.CircularProgressIndicator
@@ -96,6 +97,7 @@ fun RefImagesRow(vm: BaseGenVM, max: Int) {
         }
         if (vm.inputs.size < max) {
             OutlinedCard(
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Brand.Violet.copy(alpha = 0.7f)),
                 modifier = Modifier.size(96.dp).clickable {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 },
@@ -152,7 +154,11 @@ fun ChoiceRow(label: String, options: List<Pair<String, String>>, selected: Stri
                 FilterChip(
                     selected = selected == value,
                     onClick = { onSelect(value) },
-                    label = { Text(text) }
+                    label = { Text(text) },
+                    leadingIcon = if (selected == value) {
+                        { Icon(Icons.Default.Check, null, Modifier.size(16.dp)) }
+                    } else null,
+                    shape = RoundedCornerShape(14.dp)
                 )
             }
         }

@@ -36,13 +36,18 @@ fun HeroBanner(emoji: String, title: String, subtitle: String) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(Brand.heroGradient)
-            .padding(20.dp)
+            .border(1.5.dp, Brand.glowBorder, RoundedCornerShape(24.dp))
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // cahaya hiasan
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 0.dp).size(120.dp)
+                .clip(CircleShape).background(Color.White.copy(alpha = 0.07f))
+        )
+        Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f)),
+                Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black.copy(alpha = 0.25f)),
                 contentAlignment = Alignment.Center
-            ) { Text(emoji, fontSize = 26.sp) }
+            ) { Text(emoji, fontSize = 34.sp) }
             Spacer(Modifier.width(14.dp))
             Column {
                 Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -59,8 +64,8 @@ fun StepCard(step: Int, title: String, content: @Composable ColumnScope.() -> Un
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .background(Brand.Surface)
-            .border(1.dp, Brand.Outline, RoundedCornerShape(22.dp))
+            .background(Brand.Surface.copy(alpha = 0.92f))
+            .border(1.dp, Brand.glowBorder, RoundedCornerShape(22.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -83,7 +88,7 @@ fun GradientButton(text: String, enabled: Boolean, onClick: () -> Unit, modifier
         modifier
             .fillMaxWidth()
             .height(58.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(29.dp))
             .background(if (enabled) Brand.gradient else androidx.compose.ui.graphics.SolidColor(Brand.Surface2))
             .alpha(if (enabled) 1f else 0.7f)
             .clickable(enabled = enabled, onClick = onClick),

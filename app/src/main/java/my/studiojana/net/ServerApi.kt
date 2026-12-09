@@ -53,7 +53,7 @@ data class Blocked(val message: String, val telegram: String, val whatsapp: Stri
  */
 object ServerApi {
     /** URL server Cloudflare Worker. */
-    const val BASE = "https://studiojana-api.SUBDOMAIN.workers.dev"
+    const val BASE = "https://studiojana-api.ahadiisa93.workers.dev"
 
     private val JSON = "application/json".toMediaType()
     val http: OkHttpClient = OkHttpClient.Builder()
