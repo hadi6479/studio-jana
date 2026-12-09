@@ -1,0 +1,61 @@
+name: Deploy Server
+
+on:
+  push:
+    paths:
+      - "server/**"
+      - ".github/workflows/deploy-server.yml"
+  workflow_dispatch:
+    inputs:
+      reset_admin:
+        description: "Reset kata laluan admin kepada secret ADMIN_PASSWORD"
+        type: boolean
+        default: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Semak secret
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Tambah secret CLOUDFLARE_API_TOKEN dan CLOUDFLARE_ACCOUNT_ID dalam GitHub repo"; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - run: npm i -g wrangler@4
+
+      - name: Sediakan pangkalan data D1
+        run: |
+          ID=$(wrangler d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s);const d=a.find(x=>x.name==="studiojana");process.stdout.write(d?d.uuid:"")})')
+          if [ -z "$ID" ]; then
+            wrangler d1 create studiojana
+            ID=$(wrangler d1 list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s);process.stdout.write(a.find(x=>x.name==="studiojana").uuid)})')
+          fi
+          sed -i "s/__D1_ID__/$ID/" wrangler.toml
+          wrangler d1 execute studiojana --remote --file=schema.sql -y
+
+      - name: Reset kata laluan admin
+        if: ${{ inputs.reset_admin }}
+        run: wrangler d1 execute studiojana --remote -y --command "DELETE FROM settings WHERE k='admin_pw_hash'"
+
+      - name: Deploy worker
+        run: wrangler deploy
+
+      - name: Set kata laluan admin
+        env:
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          if [ -n "$ADMIN_PASSWORD" ]; then echo "$ADMIN_PASSWORD" | wrangler secret put ADMIN_PASSWORD; fi

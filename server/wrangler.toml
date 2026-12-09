@@ -1,0 +1,8 @@
+name = "studiojana-api"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "studiojana"
+database_id = "__D1_ID__"
