@@ -224,6 +224,13 @@ object ServerApi {
         return ClaimResult(o.optInt("credited"), o.optString("message"))
     }
 
+    /** Tebus kupon (kod admin) ke akaun yang sedang log masuk. Pulang mesej kejayaan. */
+    fun redeem(code: String): String {
+        val o = postJson("/v1/redeem", JSONObject().put("code", code.trim().uppercase()))
+        o.optJSONObject("account")?.let { account.value = Account.from(it) }
+        return o.optString("message")
+    }
+
     /** Tetapan awam: hubungan admin + mesej siaran (tidak perlu log masuk). */
     fun loadConfig(): AppConfig {
         http.newCall(Request.Builder().url("$BASE/v1/config").get().build()).execute().use { r ->

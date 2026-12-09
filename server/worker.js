@@ -126,17 +126,24 @@ async function setSetting(env, k, v) {
 
 // ---------- status akaun ----------
 
+/** Unlimited yang sudah tamat jatuh balik kepada baki koin. */
+function effKind(c) {
+  return c.kind === "unlimited" && c.expires_at && Date.now() > c.expires_at ? "coins" : c.kind;
+}
+
 function accountState(c, s) {
   const now = Date.now();
+  const ek = effKind(c);
   let active = c.status === "active";
   let reason = active ? "" : "disabled";
-  if (active && c.expires_at && now > c.expires_at) { active = false; reason = "expired"; }
-  if (active && c.kind === "coins" && c.coins <= 0) { active = false; reason = "no_coins"; }
+  if (active && c.kind === "coins" && c.expires_at && now > c.expires_at) { active = false; reason = "expired"; }
+  if (active && c.kind === "unlimited" && ek === "coins" && c.coins <= 0) { active = false; reason = "expired"; }
+  if (active && ek === "coins" && c.coins <= 0) { active = false; reason = "no_coins"; }
   const usedToday = c.used_day === today() ? c.used_today : 0;
   return {
     ok: true,
     code: c.code,
-    kind: c.kind,
+    kind: ek,
     coins: c.coins,
     expires_at: c.expires_at,
     daily_limit: c.daily_limit,
@@ -201,7 +208,7 @@ async function charge(env, c, cost, s, label) {
       return err(402, `Had harian ${c.daily_limit} sudah dicapai. Cuba lagi esok.`, { reason: "daily_limit", contact: st.contact });
     }
   }
-  if (c.kind === "coins") {
+  if (effKind(c) === "coins") {
     const r = await env.DB.prepare(
       "UPDATE codes SET coins = coins - ?1, total_used = total_used + 1, spent_total = spent_total + ?1, " +
       "used_today = CASE WHEN used_day = ?2 THEN used_today + 1 ELSE 1 END, used_day = ?2 " +
@@ -240,6 +247,7 @@ async function activate(req, env) {
   if (!code || !dev) return err(400, "Masukkan kod");
   const c = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(code).first();
   if (!c) return err(404, "Kod tidak sah");
+  if (c.status === "redeemed") return err(409, "Kod ini sudah ditebus sebagai kupon");
   if (c.status !== "active") return err(403, "Kod ini telah dinyahaktifkan");
   if (c.device && c.device !== dev) return err(409, "Kod ini sudah digunakan pada telefon lain. Hubungi admin.");
   const now = Date.now();
@@ -375,6 +383,43 @@ async function claim(req, env, c) {
   return json({ ok: true, credited: ok ? sp.prize : 0, message: fail, account: accountState(fresh, s), earn: earnState(fresh, s) });
 }
 
+/** Tebus kupon (kod admin yang belum diguna) ke dalam akaun yang sedang log masuk. */
+async function redeem(req, env, c) {
+  const b = await req.json().catch(() => ({}));
+  const code = String(b.code || "").trim().toUpperCase();
+  if (!code) return err(400, "Masukkan kod kupon");
+  if (code === c.code) return err(400, "Ini kod akaun anda sendiri");
+  const k = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(code).first();
+  if (!k || k.username) return err(404, "Kod kupon tidak sah");
+  if (k.status === "redeemed" || k.activated_at) return err(409, "Kupon ini sudah digunakan");
+  if (k.status !== "active") return err(403, "Kupon ini telah dinyahaktifkan");
+  const now = Date.now();
+  const who = c.username || c.code;
+  const claimed = await env.DB.prepare(
+    "UPDATE codes SET status = 'redeemed', activated_at = ?1, note = TRIM(note || ' · ditebus oleh ' || ?2) " +
+    "WHERE code = ?3 AND activated_at = 0 AND status = 'active'"
+  ).bind(now, who, code).run();
+  if (!claimed.meta.changes) return err(409, "Kupon ini sudah digunakan");
+
+  let msg;
+  if (k.kind === "unlimited") {
+    const stillOn = c.kind === "unlimited" && (!c.expires_at || c.expires_at > now);
+    const base = stillOn && c.expires_at ? c.expires_at : now;
+    const exp = k.days > 0 ? base + k.days * DAY : 0;
+    await env.DB.prepare("UPDATE codes SET kind = 'unlimited', expires_at = ?, daily_limit = ? WHERE code = ?")
+      .bind(stillOn && !c.expires_at ? 0 : exp, k.daily_limit || 0, c.code).run();
+    msg = "Langganan Unlimited" + (k.days > 0 ? ` ${k.days} hari` : "") + " diaktifkan";
+    await ledger(env, c.code, 0, "coupon", `Kupon ${code}: Unlimited` + (k.days > 0 ? ` ${k.days} hari` : ""));
+  } else {
+    await env.DB.prepare("UPDATE codes SET coins = coins + ? WHERE code = ?").bind(k.coins, c.code).run();
+    msg = `+${k.coins} koin dimasukkan`;
+    await ledger(env, c.code, k.coins, "coupon", `Kupon ${code}`);
+  }
+  const s = await settings(env);
+  const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
+  return json({ ok: true, message: msg, account: accountState(fresh, s) });
+}
+
 function publicConfig(s) {
   return {
     ok: true,
@@ -405,18 +450,18 @@ async function video(req, env, c, url) {
   try {
     r = await proxyNexabot(env, model === "veo" ? "/api/v1/veo" : "/api/v1/api", req);
   } catch (e) {
-    await refund(env, c.code, cost, c.kind);
+    await refund(env, c.code, cost, effKind(c));
     return err(502, "Penyedia video tidak dapat dihubungi");
   }
   const text = await r.text();
   let o = {};
   try { o = JSON.parse(text); } catch (_) {}
   if (!r.ok || !o.ok || !o.job_id) {
-    await refund(env, c.code, cost, c.kind);
+    await refund(env, c.code, cost, effKind(c));
     return err(r.status >= 400 ? r.status : 502, o.error || `Penyedia: HTTP ${r.status}`);
   }
   await env.DB.prepare("INSERT OR REPLACE INTO jobs(id, code, model, cost, created_at) VALUES(?, ?, ?, ?, ?)")
-    .bind(o.job_id, c.code, model, cost, Date.now()).run();
+    .bind(o.job_id, c.code, model, effKind(c) === "coins" ? cost : 0, Date.now()).run();
   const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
   return json({ ok: true, job_id: o.job_id, status: o.status, account: accountState(fresh, s) });
 }
@@ -436,7 +481,7 @@ async function videoStatus(env, c, model, id, download) {
   const job = o.job || o;
   if (job && job.status === "failed" && !j.refunded) {
     const upd = await env.DB.prepare("UPDATE jobs SET refunded = 1 WHERE id = ? AND refunded = 0").bind(id).run();
-    if (upd.meta.changes) await refund(env, c.code, j.cost, c.kind);
+    if (upd.meta.changes) await refund(env, c.code, j.cost, j.cost > 0 ? "coins" : "unlimited");
   }
   return new Response(text, { status: r.status, headers: { "content-type": "application/json" } });
 }
@@ -450,14 +495,14 @@ async function image(req, env, c) {
   try {
     r = await proxyNexabot(env, "/api/v1/image", req);
   } catch (e) {
-    await refund(env, c.code, cost, c.kind);
+    await refund(env, c.code, cost, effKind(c));
     return err(502, "Penyedia gambar tidak dapat dihubungi");
   }
   const text = await r.text();
   let o = {};
   try { o = JSON.parse(text); } catch (_) {}
   if (!r.ok || !o.ok) {
-    await refund(env, c.code, cost, c.kind);
+    await refund(env, c.code, cost, effKind(c));
     return err(r.status >= 400 ? r.status : 502, o.error || `Penyedia: HTTP ${r.status}`);
   }
   return new Response(text, { status: 200, headers: { "content-type": "application/json" } });
@@ -658,6 +703,7 @@ export default {
         return json({ ...accountState(c, s), earn: earnState(c, s) });
       }
       if (parts[1] === "history") return await history(env, c);
+      if (parts[1] === "redeem" && req.method === "POST") return await redeem(req, env, c);
       if (parts[1] === "earn" && !parts[2]) return json(earnState(c, await settings(env)));
       if (parts[1] === "earn" && parts[2] === "spin" && req.method === "POST") return await spin(env, c);
       if (parts[1] === "earn" && parts[2] === "claim" && req.method === "POST") return await claim(req, env, c);

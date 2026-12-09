@@ -238,6 +238,7 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
         val exp = c.optLong("expires_at")
         val status = when {
             c.optString("status") == "disabled" -> "⛔ dinyahaktif"
+            c.optString("status") == "redeemed" -> "🎟️ ditebus"
             !c.optBoolean("active") && c.optString("reason") == "expired" -> "⌛ tamat"
             !c.optBoolean("active") && c.optString("reason") == "no_coins" -> "🪙 habis"
             c.optLong("activated_at") == 0L -> "🆕 belum diguna"

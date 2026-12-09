@@ -363,7 +363,67 @@ fun BlockedDialog() {
                     AppNav.go.value = AppNav.EARN
                 }, modifier = Modifier.fillMaxWidth())
             }
+            TextButton(onClick = {
+                ServerApi.blocked.value = null
+                if (ServerApi.activated.value) AppNav.go.value = AppNav.ACCOUNT else ServerApi.needLogin.value = true
+            }) { Text("🎟️ Ada kupon? Aktifkan di sini") }
             TextButton(onClick = { ServerApi.blocked.value = null }) { Text("Tutup") }
+        }
+    }
+}
+
+/** Kad "Aktifkan langganan dengan kupon" dalam Akaun Saya. */
+@Composable
+fun CouponCard() {
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    var ok by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+            .background(Brand.tile(Color(0xFF1E1B4B), Color(0xFF312E81)))
+            .border(1.dp, Brand.glowBorder, RoundedCornerShape(20.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("🎟️ Aktifkan langganan dengan kupon", fontWeight = FontWeight.Bold)
+        Text(
+            "Masukkan kod kupon daripada admin untuk tambah koin atau aktifkan pakej Unlimited pada akaun ini.",
+            fontSize = 12.sp, color = Brand.TextDim
+        )
+        OutlinedTextField(
+            code, { code = it.uppercase().trim(); err = "" }, Modifier.fillMaxWidth(),
+            label = { Text("Kod kupon (cth SJ-ABCD-1234)") }, singleLine = true
+        )
+        if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        GradientButton(if (busy) "Sedang aktifkan…" else "Aktifkan kupon", enabled = !busy && code.isNotBlank(), onClick = {
+            busy = true
+            scope.launch {
+                try {
+                    ok = withContext(Dispatchers.IO) { ServerApi.redeem(code) }
+                    code = ""
+                } catch (e: Exception) {
+                    err = e.message ?: "Gagal"
+                }
+                busy = false
+            }
+        }, modifier = Modifier.fillMaxWidth())
+    }
+    if (ok.isNotBlank()) {
+        val pop = remember { Animatable(0.5f) }
+        LaunchedEffect(ok) { pop.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy)) }
+        Dialog(onDismissRequest = { ok = "" }) {
+            Column(
+                Modifier.scale(pop.value).clip(RoundedCornerShape(28.dp)).background(Brand.Surface)
+                    .border(1.5.dp, Brand.glowBorder, RoundedCornerShape(28.dp)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("🎉", fontSize = 60.sp)
+                Text("Kupon berjaya!", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(ok, textAlign = TextAlign.Center, color = Brand.TextDim)
+                GradientButton("OK", enabled = true, onClick = { ok = "" }, modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -471,6 +531,9 @@ fun AccountScreen() {
                     "Tarikh tamat: " + (acc?.expiresAt?.takeIf { it > 0 }?.let { fullDate.format(Date(it)) } ?: "Tiada"),
                     color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp
                 )
+                if (acc?.kind == "unlimited" && acc.coins > 0) {
+                    Text("Baki koin simpanan: ${acc.coins}", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+                }
                 if (acc != null && acc.dailyLimit > 0) {
                     Text("Had sehari: ${acc.usedToday}/${acc.dailyLimit}", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
                 }
@@ -489,6 +552,7 @@ fun AccountScreen() {
                 OutlinedButton(onClick = { reload++ }, modifier = Modifier.weight(1f).height(52.dp)) { Text("↻ Muat semula") }
             }
         }
+        item { CouponCard() }
         item {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brand.Surface).padding(14.dp),
@@ -531,6 +595,7 @@ private fun HistoryRow(it: LedgerItem) {
         "refund" -> "↩️"
         "earn" -> "🎡"
         "bonus" -> "🎁"
+        "coupon" -> "🎟️"
         else -> "👑"
     }
     Row(
