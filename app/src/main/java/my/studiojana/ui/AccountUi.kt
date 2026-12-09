@@ -297,10 +297,10 @@ fun openContact(ctx: Context, v: String, wa: Boolean) {
         wa -> "https://wa.me/" + v.filter { it.isDigit() } + "?text=" + Uri.encode("Salam admin, saya nak tambah koin Studio Jana")
         else -> "https://t.me/" + v.removePrefix("@")
     }
-    openLink(ctx, url)
+    openUrl(ctx, url)
 }
 
-fun openLink(ctx: Context, url: String) {
+fun openUrl(ctx: Context, url: String) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
@@ -404,7 +404,7 @@ fun BroadcastDialog() {
                     close()
                     val l = bc.btnLink
                     when {
-                        l.startsWith("http") -> openLink(ctx, l)
+                        l.startsWith("http") -> openUrl(ctx, l)
                         l.any { it.isDigit() } && l.filter { it.isDigit() }.length >= 8 && !l.contains("@") -> openContact(ctx, l, true)
                         else -> openContact(ctx, l, false)
                     }
