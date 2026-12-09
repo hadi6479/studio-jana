@@ -33,6 +33,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Kembali dari halaman bayaran -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="studiojana" android:host="pay" />
+            </intent-filter>
             <!-- Terima gambar dari menu Kongsi (Flow, Gemini, galeri) -->
             <intent-filter android:label="Jana video (Studio Jana)">
                 <action android:name="android.intent.action.SEND" />

@@ -74,6 +74,39 @@ data class SpinResult(val id: String, val prize: Int, val link: String, val wait
 data class ClaimResult(val credited: Int, val message: String)
 data class LedgerItem(val delta: Int, val kind: String, val note: String, val at: Long)
 
+/** Pakej jualan yang ditetapkan admin. price dalam sen. */
+data class Package(
+    val id: Int, val name: String, val kind: String, val coins: Int, val days: Int,
+    val dailyLimit: Int, val price: Int, val tag: String, val active: Boolean, val sort: Int,
+) {
+    val priceText get() = "RM" + String.format(java.util.Locale.US, "%.2f", price / 100.0)
+    fun json(): JSONObject = JSONObject().put("name", name).put("kind", kind).put("coins", coins).put("days", days)
+        .put("daily_limit", dailyLimit).put("price", String.format(java.util.Locale.US, "%.2f", price / 100.0))
+        .put("tag", tag).put("active", active).put("sort", sort)
+
+    companion object {
+        fun from(o: JSONObject) = Package(
+            o.optInt("id"), o.optString("name"), o.optString("kind"), o.optInt("coins"), o.optInt("days"),
+            o.optInt("daily_limit"), o.optInt("price"), o.optString("tag"), o.optBoolean("active", true), o.optInt("sort")
+        )
+    }
+}
+
+data class PayMethods(val toyyib: Boolean, val tng: Boolean, val sandbox: Boolean)
+data class OrderStart(val id: String, val method: String, val amount: Int, val payUrl: String, val qrUrl: String)
+data class Order(
+    val id: String, val pkg: Package, val amount: Int, val method: String, val status: String,
+    val ref: String, val note: String, val createdAt: Long, val username: String = "", val phone: String = "",
+) {
+    companion object {
+        fun from(o: JSONObject) = Order(
+            o.optString("id"), Package.from(o.optJSONObject("pkg") ?: JSONObject()), o.optInt("amount"),
+            o.optString("method"), o.optString("status"), o.optString("ref"), o.optString("note"),
+            o.optLong("created_at"), o.optString("username"), o.optString("phone")
+        )
+    }
+}
+
 /** Mesej siaran admin kepada semua user. */
 data class Broadcast(val id: String, val title: String, val text: String, val btnLabel: String, val btnLink: String)
 data class AppConfig(val telegram: String, val whatsapp: String, val broadcast: Broadcast?)
@@ -243,6 +276,46 @@ object ServerApi {
         o.optJSONObject("account")?.let { account.value = Account.from(it) }
         return o.optString("message")
     }
+
+    // ---------- pakej & bayaran ----------
+
+    fun packages(): Pair<List<Package>, PayMethods> {
+        http.newCall(Request.Builder().url("$BASE/v1/packages").get().build()).execute().use { r ->
+            val o = JSONObject(r.body?.string().orEmpty())
+            val a = o.optJSONArray("packages")
+            val m = o.optJSONObject("methods") ?: JSONObject()
+            return (if (a == null) emptyList() else List(a.length()) { Package.from(a.getJSONObject(it)) }) to
+                PayMethods(m.optBoolean("toyyib"), m.optBoolean("tng"), m.optBoolean("sandbox"))
+        }
+    }
+
+    fun createOrder(pkgId: Int, method: String): OrderStart {
+        val o = postJson("/v1/pay/create", JSONObject().put("pkg_id", pkgId).put("method", method))
+        return OrderStart(o.optString("order_id"), o.optString("method"), o.optInt("amount"), o.optString("pay_url"), o.optString("qr_url"))
+    }
+
+    fun submitProof(orderId: String, ref: String, image: String?) {
+        postJson("/v1/pay/proof", JSONObject().put("order_id", orderId).put("ref", ref).put("image", image ?: ""))
+    }
+
+    fun orders(): List<Order> {
+        val a = get("/v1/pay/orders").optJSONArray("orders") ?: return emptyList()
+        return List(a.length()) { Order.from(a.getJSONObject(it)) }
+    }
+
+    /** Semak status pesanan (server sahkan terus dengan ToyyibPay). */
+    fun orderStatus(id: String): String {
+        val o = get("/v1/pay/status/$id")
+        o.optJSONObject("account")?.let { account.value = Account.from(it) }
+        return o.optString("status")
+    }
+
+    /** Muat turun bait dengan header admin (cth gambar resit). */
+    fun adminBytes(path: String): ByteArray =
+        http.newCall(Request.Builder().url(BASE + "/v1/admin" + path).header("x-admin", adminPw).get().build()).execute().use { r ->
+            if (!r.isSuccessful) throw ApiException(r.code, "HTTP ${r.code}")
+            r.body?.bytes() ?: ByteArray(0)
+        }
 
     /** Tetapan awam: hubungan admin + mesej siaran (tidak perlu log masuk). */
     fun loadConfig(): AppConfig {

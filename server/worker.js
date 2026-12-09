@@ -54,6 +54,9 @@ const DEFAULTS = {
   p_one: "45",          // % peluang dapat 1 koin (selebihnya 0)
   p_five: "25",         // % peluang dapat 5 koin pada hari ke-5 berturut-turut
   signup_coins: "0",    // koin percuma untuk akaun baru
+  // Bayaran
+  ty_key: "", ty_cat: "", ty_sandbox: "0", ty_qr: "1", ty_fee_customer: "0", ty_email: "", ty_on: "0",
+  tng_on: "0",
   // Mesej siaran
   bc_id: "0", bc_on: "0", bc_title: "", bc_text: "", bc_btn_label: "", bc_btn_link: "",
 };
@@ -66,7 +69,7 @@ let schemaOk = false;
 async function ensureSchema(env) {
   if (schemaOk) return;
   const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
-  if (v && +v.v >= 3) { schemaOk = true; return; }
+  if (v && +v.v >= 4) { schemaOk = true; return; }
   const cols = [
     "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
     "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
@@ -83,10 +86,15 @@ async function ensureSchema(env) {
     "CREATE UNIQUE INDEX IF NOT EXISTS codes_phone ON codes(phone)",
     "CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, delta INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ledger_code ON ledger(code, created_at)",
+    "CREATE TABLE IF NOT EXISTS packages (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, kind TEXT NOT NULL, coins INTEGER NOT NULL DEFAULT 0, days INTEGER NOT NULL DEFAULT 0, daily_limit INTEGER NOT NULL DEFAULT 0, price INTEGER NOT NULL, tag TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, code TEXT NOT NULL, pkg TEXT NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', bill_code TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, paid_at INTEGER NOT NULL DEFAULT 0)",
+    "CREATE INDEX IF NOT EXISTS orders_code ON orders(code, created_at)",
+    "CREATE INDEX IF NOT EXISTS orders_status ON orders(status, created_at)",
+    "CREATE TABLE IF NOT EXISTS blobs (k TEXT PRIMARY KEY, v TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS spins (id TEXT PRIMARY KEY, code TEXT NOT NULL, prize INTEGER NOT NULL, link TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)",
   ];
   for (const q of stmts) await env.DB.prepare(q).run();
-  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '3') ON CONFLICT(k) DO UPDATE SET v = '3'").run();
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '4') ON CONFLICT(k) DO UPDATE SET v = '4'").run();
   schemaOk = true;
 }
 
@@ -410,6 +418,181 @@ async function setPhone(req, env, c) {
   return json({ ...accountState(fresh, s) });
 }
 
+/** Masukkan pakej (koin / unlimited) ke akaun. Pulang mesej. */
+async function applyPackage(env, code, k, kind, label) {
+  const c = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(code).first();
+  if (!c) throw new Error("Akaun tidak dijumpai");
+  const now = Date.now();
+  if (k.kind === "unlimited") {
+    const stillOn = c.kind === "unlimited" && (!c.expires_at || c.expires_at > now);
+    const base = stillOn && c.expires_at ? c.expires_at : now;
+    const exp = k.days > 0 ? base + k.days * DAY : 0;
+    await env.DB.prepare("UPDATE codes SET kind = 'unlimited', expires_at = ?, daily_limit = ? WHERE code = ?")
+      .bind(stillOn && !c.expires_at ? 0 : exp, k.daily_limit || 0, code).run();
+    await ledger(env, code, 0, kind, `${label}: Unlimited` + (k.days > 0 ? ` ${k.days} hari` : ""));
+    return "Langganan Unlimited" + (k.days > 0 ? ` ${k.days} hari` : "") + " diaktifkan";
+  }
+  await env.DB.prepare("UPDATE codes SET coins = coins + ? WHERE code = ?").bind(k.coins, code).run();
+  await ledger(env, code, k.coins, kind, label);
+  return `+${k.coins} koin dimasukkan`;
+}
+
+// ---------- pakej & bayaran ----------
+
+const rm = (cents) => "RM" + (cents / 100).toFixed(2);
+const tyHost = (s) => (s.ty_sandbox === "1" ? "https://dev.toyyibpay.com" : "https://toyyibpay.com");
+const clean = (v, n) => String(v || "").replace(/[^A-Za-z0-9 _]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
+const pkgOut = (p) => ({ id: p.id, name: p.name, kind: p.kind, coins: p.coins, days: p.days, daily_limit: p.daily_limit, price: p.price, tag: p.tag, active: !!p.active, sort: p.sort });
+
+async function listPackages(env, all) {
+  const { results } = await env.DB.prepare(
+    "SELECT * FROM packages" + (all ? "" : " WHERE active = 1") + " ORDER BY sort ASC, price ASC"
+  ).all();
+  return results.map(pkgOut);
+}
+
+function payMethods(s) {
+  return {
+    toyyib: s.ty_on === "1" && !!s.ty_key && !!s.ty_cat,
+    tng: s.tng_on === "1",
+    sandbox: s.ty_sandbox === "1",
+  };
+}
+
+async function createOrder(req, env, c, url) {
+  const b = await req.json().catch(() => ({}));
+  const s = await settings(env);
+  const p = await env.DB.prepare("SELECT * FROM packages WHERE id = ? AND active = 1").bind(parseInt(b.pkg_id) || 0).first();
+  if (!p) return err(404, "Pakej tidak dijumpai");
+  const m = payMethods(s);
+  const method = b.method === "tng" ? "tng" : "toyyib";
+  if (method === "toyyib" && !m.toyyib) return err(400, "Bayaran online belum diaktifkan admin");
+  if (method === "tng" && !m.tng) return err(400, "Bayaran QR belum diaktifkan admin");
+  const id = "SJ" + Date.now().toString(36).toUpperCase() + rand(3).toUpperCase();
+  const now = Date.now();
+  let billCode = "", payUrl = "";
+  if (method === "toyyib") {
+    const base = url.origin;
+    const f = new URLSearchParams({
+      userSecretKey: s.ty_key,
+      categoryCode: s.ty_cat,
+      billName: clean("Studio Jana " + p.name, 30) || "Studio Jana",
+      billDescription: clean(`${p.name} untuk ${c.username || c.code}`, 100) || "Pakej Studio Jana",
+      billPriceSetting: "1",
+      billPayorInfo: "0",
+      billAmount: String(p.price),
+      billReturnUrl: `${base}/v1/pay/return`,
+      billCallbackUrl: `${base}/v1/pay/callback`,
+      billExternalReferenceNo: id,
+      billTo: c.username || c.code,
+      billPaymentChannel: "0",
+      billExpiryDays: "1",
+    });
+    if (s.ty_email) f.set("billEmail", s.ty_email);
+    if (c.phone) f.set("billPhone", c.phone.startsWith("60") ? "0" + c.phone.slice(2) : c.phone);
+    if (s.ty_fee_customer === "1") f.set("billChargeToCustomer", "0");
+    if (s.ty_qr === "1") {
+      f.set("enableDuitNowQR", "1");
+      f.set("chargeDuitNowQR", s.ty_fee_customer === "1" ? "1" : "0");
+    }
+    const r = await fetch(tyHost(s) + "/index.php/api/createBill", { method: "POST", body: f });
+    const text = await r.text();
+    let o = null;
+    try { o = JSON.parse(text); } catch (_) {}
+    billCode = Array.isArray(o) && o[0] && o[0].BillCode ? o[0].BillCode : "";
+    if (!billCode) return err(502, "ToyyibPay: " + (o && o.msg ? o.msg : text.slice(0, 120)));
+    payUrl = `${tyHost(s)}/${billCode}`;
+  }
+  await env.DB.prepare(
+    "INSERT INTO orders(id, code, pkg, amount, method, status, bill_code, created_at) VALUES(?, ?, ?, ?, ?, 'pending', ?, ?)"
+  ).bind(id, c.code, JSON.stringify(pkgOut(p)), p.price, method, billCode, now).run();
+  return json({ ok: true, order_id: id, method, amount: p.price, pay_url: payUrl, qr_url: method === "tng" ? `${url.origin}/v1/pay/tngqr` : "" });
+}
+
+/** Tandakan pesanan berjaya & masukkan pakej (sekali sahaja). */
+async function fulfill(env, o, how, ref) {
+  const upd = await env.DB.prepare(
+    "UPDATE orders SET status = 'paid', paid_at = ?, ref = CASE WHEN ? != '' THEN ? ELSE ref END WHERE id = ? AND status IN ('pending', 'review')"
+  ).bind(Date.now(), ref || "", ref || "", o.id).run();
+  if (!upd.meta.changes) return false;
+  const p = JSON.parse(o.pkg);
+  await applyPackage(env, o.code, p, "purchase", `Beli ${p.name} (${how})`);
+  return true;
+}
+
+/** Sahkan dengan ToyyibPay sendiri (tidak percaya data callback / app). */
+async function verifyToyyib(env, s, o) {
+  if (o.method !== "toyyib" || !o.bill_code || o.status !== "pending") return o.status;
+  const f = new URLSearchParams({ billCode: o.bill_code, userSecretKey: s.ty_key });
+  const r = await fetch(tyHost(s) + "/index.php/api/getBillTransactions", { method: "POST", body: f });
+  let arr = [];
+  try { arr = JSON.parse(await r.text()); } catch (_) {}
+  if (!Array.isArray(arr)) return o.status;
+  const paid = arr.find((t) => String(t.billpaymentStatus) === "1" &&
+    Math.round(parseFloat(t.billpaymentAmount || "0") * 100) >= o.amount);
+  if (paid) {
+    await fulfill(env, o, paid.billpaymentChannel || "ToyyibPay", paid.billpaymentInvoiceNo || "");
+    return "paid";
+  }
+  if (arr.length && arr.every((t) => String(t.billpaymentStatus) === "3")) {
+    await env.DB.prepare("UPDATE orders SET status = 'failed' WHERE id = ? AND status = 'pending'").bind(o.id).run();
+    return "failed";
+  }
+  return o.status;
+}
+
+async function payCallback(req, env) {
+  const form = await req.formData().catch(() => null);
+  const id = form ? String(form.get("order_id") || "") : "";
+  const bill = form ? String(form.get("billcode") || "") : "";
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE id = ? OR (bill_code != '' AND bill_code = ?)").bind(id, bill).first();
+  if (o) await verifyToyyib(env, await settings(env), o);
+  return new Response("OK");
+}
+
+function payReturnPage(url) {
+  const ok = url.searchParams.get("status_id") === "1";
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio Jana</title>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:#0d0a1e;color:#f4f2ff;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center}
+.c{padding:28px;max-width:360px}.e{font-size:64px}a{display:inline-block;margin-top:18px;padding:14px 26px;border-radius:30px;background:linear-gradient(90deg,#7c4dff,#e040fb);color:#fff;text-decoration:none;font-weight:700}</style></head>
+<body><div class="c"><div class="e">${ok ? "🎉" : "⏳"}</div><h2>${ok ? "Pembayaran berjaya!" : "Pembayaran sedang diproses"}</h2>
+<p>${ok ? "Koin / pakej akan masuk ke akaun anda sebentar lagi." : "Jika anda sudah bayar, status akan dikemas kini secara automatik."}</p>
+<a href="studiojana://pay">Kembali ke Studio Jana</a></div></body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+async function submitProof(req, env, c) {
+  const b = await req.json().catch(() => ({}));
+  const o = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(String(b.order_id || "")).first();
+  if (!o || o.code !== c.code) return err(404, "Pesanan tidak dijumpai");
+  if (o.method !== "tng") return err(400, "Pesanan ini dibayar secara online");
+  if (o.status !== "pending" && o.status !== "review") return err(409, "Pesanan ini sudah diproses");
+  const ref = String(b.ref || "").trim().slice(0, 60);
+  const img = String(b.image || "");
+  if (!ref && !img) return err(400, "Masukkan no rujukan atau muat naik resit");
+  if (img && (!img.startsWith("data:image/") || img.length > 1500000)) return err(400, "Gambar resit tidak sah / terlalu besar");
+  if (img) {
+    await env.DB.prepare("INSERT INTO blobs(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind("proof:" + o.id, img).run();
+  }
+  await env.DB.prepare("UPDATE orders SET status = 'review', ref = ? WHERE id = ?").bind(ref, o.id).run();
+  return json({ ok: true });
+}
+
+function orderOut(o) {
+  let p = {};
+  try { p = JSON.parse(o.pkg); } catch (_) {}
+  return { id: o.id, pkg: p, amount: o.amount, method: o.method, status: o.status, ref: o.ref, note: o.note, created_at: o.created_at, paid_at: o.paid_at, code: o.code };
+}
+
+async function blobResponse(env, k) {
+  const r = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(k).first();
+  if (!r) return new Response("Tiada", { status: 404 });
+  const m = /^data:([^;]+);base64,(.*)$/s.exec(r.v);
+  if (!m) return new Response("Rosak", { status: 500 });
+  const bin = Uint8Array.from(atob(m[2]), (ch) => ch.charCodeAt(0));
+  return new Response(bin, { headers: { "content-type": m[1], "cache-control": "no-store" } });
+}
+
 /** Tebus kupon (kod admin yang belum diguna) ke dalam akaun yang sedang log masuk. */
 async function redeem(req, env, c) {
   const b = await req.json().catch(() => ({}));
@@ -428,20 +611,7 @@ async function redeem(req, env, c) {
   ).bind(now, who, code).run();
   if (!claimed.meta.changes) return err(409, "Kupon ini sudah digunakan");
 
-  let msg;
-  if (k.kind === "unlimited") {
-    const stillOn = c.kind === "unlimited" && (!c.expires_at || c.expires_at > now);
-    const base = stillOn && c.expires_at ? c.expires_at : now;
-    const exp = k.days > 0 ? base + k.days * DAY : 0;
-    await env.DB.prepare("UPDATE codes SET kind = 'unlimited', expires_at = ?, daily_limit = ? WHERE code = ?")
-      .bind(stillOn && !c.expires_at ? 0 : exp, k.daily_limit || 0, c.code).run();
-    msg = "Langganan Unlimited" + (k.days > 0 ? ` ${k.days} hari` : "") + " diaktifkan";
-    await ledger(env, c.code, 0, "coupon", `Kupon ${code}: Unlimited` + (k.days > 0 ? ` ${k.days} hari` : ""));
-  } else {
-    await env.DB.prepare("UPDATE codes SET coins = coins + ? WHERE code = ?").bind(k.coins, c.code).run();
-    msg = `+${k.coins} koin dimasukkan`;
-    await ledger(env, c.code, k.coins, "coupon", `Kupon ${code}`);
-  }
+  const msg = await applyPackage(env, c.code, k, "coupon", `Kupon ${code}`);
   const s = await settings(env);
   const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
   return json({ ok: true, message: msg, account: accountState(fresh, s) });
@@ -572,12 +742,12 @@ async function admin(req, env, url, parts) {
   if (what === "settings") {
     if (req.method === "POST") {
       const b = await req.json().catch(() => ({}));
-      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model",
+      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model", "ty_key", "ty_cat",
         "spin_limit", "earn_wait", "p_one", "p_five", "signup_coins"]) {
         if (b[k] !== undefined && String(b[k]).trim() !== "") await setSetting(env, k, String(b[k]).trim());
       }
       // medan yang boleh dikosongkan
-      for (const k of ["telegram", "whatsapp", "earn_links"]) {
+      for (const k of ["telegram", "whatsapp", "earn_links", "ty_email", "ty_sandbox", "ty_qr", "ty_fee_customer", "ty_on", "tng_on"]) {
         if (b[k] !== undefined) await setSetting(env, k, String(b[k]).trim());
       }
       return json({ ok: true });
@@ -589,6 +759,9 @@ async function admin(req, env, url, parts) {
       cost_omni: +s.cost_omni, cost_veo: +s.cost_veo, cost_image: +s.cost_image, prompt_model: s.prompt_model,
       spin_limit: +s.spin_limit, earn_wait: +s.earn_wait, p_one: +s.p_one, p_five: +s.p_five,
       signup_coins: +s.signup_coins, earn_links: s.earn_links,
+      ty_key: mask(s.ty_key), ty_cat: s.ty_cat, ty_email: s.ty_email, ty_sandbox: s.ty_sandbox === "1", ty_qr: s.ty_qr === "1",
+      ty_fee_customer: s.ty_fee_customer === "1", ty_on: s.ty_on === "1", tng_on: s.tng_on === "1",
+      callback_url: `${url.origin}/v1/pay/callback`,
       bc_on: s.bc_on === "1", bc_title: s.bc_title, bc_text: s.bc_text, bc_btn_label: s.bc_btn_label, bc_btn_link: s.bc_btn_link,
     });
   }
@@ -604,6 +777,66 @@ async function admin(req, env, url, parts) {
     return json({ ok: true });
   }
 
+  if (what === "tngqr" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const img = String(b.image || "");
+    if (!img.startsWith("data:image/") || img.length > 1500000) return err(400, "Gambar QR tidak sah / terlalu besar");
+    await env.DB.prepare("INSERT INTO blobs(k, v) VALUES('tngqr', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(img).run();
+    return json({ ok: true });
+  }
+
+  if (what === "packages") {
+    const id = parseInt(parts[3]) || 0;
+    if (req.method === "GET") return json({ ok: true, packages: await listPackages(env, true) });
+    if (req.method === "DELETE" && id) {
+      await env.DB.prepare("DELETE FROM packages WHERE id = ?").bind(id).run();
+      return json({ ok: true });
+    }
+    if (req.method === "POST") {
+      const b = await req.json().catch(() => ({}));
+      const kind = b.kind === "unlimited" ? "unlimited" : "coins";
+      const price = Math.round(parseFloat(b.price) * 100) || 0;
+      if (!String(b.name || "").trim()) return err(400, "Masukkan nama pakej");
+      if (price < 100) return err(400, "Harga minimum RM1.00");
+      const vals = [String(b.name).trim().slice(0, 40), kind, kind === "coins" ? Math.max(parseInt(b.coins) || 0, 1) : 0,
+        Math.max(parseInt(b.days) || 0, 0), Math.max(parseInt(b.daily_limit) || 0, 0), price,
+        String(b.tag || "").trim().slice(0, 20), b.active === false ? 0 : 1, parseInt(b.sort) || 0];
+      if (id) {
+        await env.DB.prepare("UPDATE packages SET name=?, kind=?, coins=?, days=?, daily_limit=?, price=?, tag=?, active=?, sort=? WHERE id=?")
+          .bind(...vals, id).run();
+      } else {
+        await env.DB.prepare("INSERT INTO packages(name, kind, coins, days, daily_limit, price, tag, active, sort) VALUES(?,?,?,?,?,?,?,?,?)")
+          .bind(...vals).run();
+      }
+      return json({ ok: true });
+    }
+  }
+
+  if (what === "orders") {
+    const id = parts[3] || "";
+    if (!id) {
+      const st = url.searchParams.get("status") || "";
+      const { results } = st
+        ? await env.DB.prepare("SELECT o.*, c.username, c.phone FROM orders o LEFT JOIN codes c ON c.code = o.code WHERE o.status = ? ORDER BY o.created_at DESC LIMIT 200").bind(st).all()
+        : await env.DB.prepare("SELECT o.*, c.username, c.phone FROM orders o LEFT JOIN codes c ON c.code = o.code ORDER BY o.created_at DESC LIMIT 200").all();
+      return json({ ok: true, orders: results.map((o) => ({ ...orderOut(o), username: o.username || "", phone: o.phone || "" })) });
+    }
+    if (parts[4] === "proof") return await blobResponse(env, "proof:" + id);
+    const o = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(id).first();
+    if (!o) return err(404, "Pesanan tidak dijumpai");
+    const b = await req.json().catch(() => ({}));
+    if (b.action === "approve") {
+      const done = await fulfill(env, o, o.method === "tng" ? "QR TNG" : "disahkan admin", "");
+      if (!done) return err(409, "Pesanan ini sudah diproses");
+    } else if (b.action === "reject") {
+      await env.DB.prepare("UPDATE orders SET status = 'rejected', note = ? WHERE id = ? AND status IN ('pending', 'review')")
+        .bind(String(b.note || "").slice(0, 200), id).run();
+    } else if (b.action === "check") {
+      await verifyToyyib(env, s, o);
+    } else return err(400, "Tindakan tidak dikenali");
+    return json({ ok: true });
+  }
+
   if (what === "stats") {
     const now = Date.now(), d = today();
     const q = async (sql, ...a) => (await env.DB.prepare(sql).bind(...a).first()) || {};
@@ -615,9 +848,13 @@ async function admin(req, env, url, parts) {
     const earned = await q("SELECT COALESCE(SUM(earned_total),0) n FROM codes");
     const spinsToday = await q("SELECT COALESCE(SUM(spins_today),0) n FROM codes WHERE spins_day = ?", d);
     const jobsToday = await q("SELECT COUNT(*) n FROM ledger WHERE kind = 'spend' AND created_at > ?", now - DAY);
+    const review = await q("SELECT COUNT(*) n FROM orders WHERE status = 'review'");
+    const sales = await q("SELECT COALESCE(SUM(amount),0) n FROM orders WHERE status = 'paid'");
+    const sales30 = await q("SELECT COALESCE(SUM(amount),0) n FROM orders WHERE status = 'paid' AND paid_at > ?", now - 30 * DAY);
     return json({
       ok: true, users_total: total.n || 0, active_24h: day.n || 0, active_7d: week.n || 0, signups: signups.n || 0,
       coins_spent: spent.n || 0, coins_earned: earned.n || 0, spins_today: spinsToday.n || 0, jobs_24h: jobsToday.n || 0,
+      orders_review: review.n || 0, sales_total: sales.n || 0, sales_30d: sales30.n || 0,
     });
   }
 
@@ -722,6 +959,13 @@ export default {
       if (parts[1] === "signup" && req.method === "POST") return await signup(req, env);
       if (parts[1] === "login" && req.method === "POST") return await login(req, env);
       if (parts[1] === "contact" || parts[1] === "config") return json(publicConfig(await settings(env)));
+      if (parts[1] === "packages") {
+        const s = await settings(env);
+        return json({ ok: true, packages: await listPackages(env, false), methods: payMethods(s) });
+      }
+      if (parts[1] === "pay" && parts[2] === "callback") return await payCallback(req, env);
+      if (parts[1] === "pay" && parts[2] === "return") return payReturnPage(url);
+      if (parts[1] === "pay" && parts[2] === "tngqr") return await blobResponse(env, "tngqr");
 
       const c = await auth(req, env);
       if (!c) return err(401, "Sila log masuk dahulu", { reason: "unauthorized" });
@@ -733,6 +977,20 @@ export default {
       if (parts[1] === "history") return await history(env, c);
       if (parts[1] === "redeem" && req.method === "POST") return await redeem(req, env, c);
       if (parts[1] === "phone" && req.method === "POST") return await setPhone(req, env, c);
+      if (parts[1] === "pay" && parts[2] === "create" && req.method === "POST") return await createOrder(req, env, c, url);
+      if (parts[1] === "pay" && parts[2] === "proof" && req.method === "POST") return await submitProof(req, env, c);
+      if (parts[1] === "pay" && parts[2] === "orders") {
+        const { results } = await env.DB.prepare("SELECT * FROM orders WHERE code = ? ORDER BY created_at DESC LIMIT 50").bind(c.code).all();
+        return json({ ok: true, orders: results.map(orderOut) });
+      }
+      if (parts[1] === "pay" && parts[2] === "status" && parts[3]) {
+        const o = await env.DB.prepare("SELECT * FROM orders WHERE id = ?").bind(parts[3]).first();
+        if (!o || o.code !== c.code) return err(404, "Pesanan tidak dijumpai");
+        const s = await settings(env);
+        const st = await verifyToyyib(env, s, o).catch(() => o.status);
+        const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
+        return json({ ok: true, status: st, account: accountState(fresh, s) });
+      }
       if (parts[1] === "earn" && !parts[2]) return json(earnState(c, await settings(env)));
       if (parts[1] === "earn" && parts[2] === "spin" && req.method === "POST") return await spin(env, c);
       if (parts[1] === "earn" && parts[2] === "claim" && req.method === "POST") return await claim(req, env, c);

@@ -95,6 +95,7 @@ object AppNav {
     const val HOME = 5
     const val EARN = 6
     const val ACCOUNT = 7
+    const val BUY = 8
     val go = MutableStateFlow<Int?>(null)
 }
 
@@ -358,11 +359,15 @@ fun BlockedDialog() {
             Text(bl.message, textAlign = TextAlign.Center, color = Brand.TextDim)
             Text("Contact admin untuk tambah koin / langgan:", style = MaterialTheme.typography.bodySmall)
             ContactButtons(ctx, bl.telegram, bl.whatsapp)
+            GradientButton("💳 Beli koin / langgan", enabled = true, onClick = {
+                ServerApi.blocked.value = null
+                AppNav.go.value = AppNav.BUY
+            }, modifier = Modifier.fillMaxWidth())
             if (bl.reason != "expired") {
-                GradientButton("🎡 Dapatkan koin percuma", enabled = true, onClick = {
+                OutlinedButton(onClick = {
                     ServerApi.blocked.value = null
                     AppNav.go.value = AppNav.EARN
-                }, modifier = Modifier.fillMaxWidth())
+                }, modifier = Modifier.fillMaxWidth()) { Text("🎡 Dapatkan koin percuma") }
             }
             TextButton(onClick = {
                 ServerApi.blocked.value = null
@@ -580,9 +585,12 @@ fun AccountScreen() {
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GradientButton("🎡 Earn koin", enabled = true, onClick = { AppNav.go.value = AppNav.EARN }, modifier = Modifier.weight(1f))
-                OutlinedButton(onClick = { reload++ }, modifier = Modifier.weight(1f).height(52.dp)) { Text("↻ Muat semula") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                GradientButton("💳 Beli pakej / topup koin", enabled = true, onClick = { AppNav.go.value = AppNav.BUY }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { AppNav.go.value = AppNav.EARN }, modifier = Modifier.weight(1f).height(48.dp)) { Text("🎡 Earn koin") }
+                    OutlinedButton(onClick = { reload++ }, modifier = Modifier.weight(1f).height(48.dp)) { Text("↻ Muat semula") }
+                }
             }
         }
         if (acc != null && acc.phone.isBlank()) item { PhoneCard() }
@@ -630,6 +638,7 @@ private fun HistoryRow(it: LedgerItem) {
         "earn" -> "🎡"
         "bonus" -> "🎁"
         "coupon" -> "🎟️"
+        "purchase" -> "💳"
         else -> "👑"
     }
     Row(

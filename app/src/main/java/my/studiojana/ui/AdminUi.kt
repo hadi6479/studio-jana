@@ -38,6 +38,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +131,8 @@ fun AdminPanel() {
             ) {
                 FilterChip(section == "stats", { section = "stats" }, { Text("📊 Statistik") })
                 FilterChip(section == "codes", { section = "codes" }, { Text("👥 User & kod") })
+                FilterChip(section == "orders", { section = "orders" }, { Text("🧾 Pesanan") })
+                FilterChip(section == "pay", { section = "pay" }, { Text("💳 Pakej & bayaran") })
                 FilterChip(section == "earn", { section = "earn" }, { Text("🎡 Earn") })
                 FilterChip(section == "bc", { section = "bc" }, { Text("📢 Siaran") })
                 FilterChip(section == "server", { section = "server" }, { Text("API & kos") })
@@ -139,6 +143,8 @@ fun AdminPanel() {
                 "stats" -> StatsSection(::run)
                 "codes" -> CodesSection(::run)
                 "earn" -> EarnSection(::run)
+                "orders" -> OrdersSection(::run)
+                "pay" -> PaySection(::run)
                 "bc" -> BroadcastSection(::run)
                 "server" -> ServerSection(::run)
                 else -> PasswordSection(::run)
@@ -492,6 +498,10 @@ private fun StatsSection(run: (suspend () -> Unit) -> Unit) {
         box("Koin dari roda", o.optInt("coins_earned").toString(), Modifier.weight(1f))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        box("Jualan 30 hari", "RM" + String.format(Locale.US, "%.2f", o.optInt("sales_30d") / 100.0), Modifier.weight(1f))
+        box("Pesanan perlu semak", o.optInt("orders_review").toString(), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         box("Pusingan hari ini", o.optInt("spins_today").toString(), Modifier.weight(1f))
         box("Jana (24 jam)", o.optInt("jobs_24h").toString(), Modifier.weight(1f))
     }
@@ -584,6 +594,252 @@ private fun BroadcastSection(run: (suspend () -> Unit) -> Unit) {
             Toast.makeText(ctx, if (on) "Mesej dihantar kepada semua user" else "Popup dimatikan", Toast.LENGTH_SHORT).show()
         }
     }) { Text(if (on) "📢 Hantar kepada semua" else "Simpan") }
+}
+
+@Composable
+private fun OrdersSection(run: (suspend () -> Unit) -> Unit) {
+    var filter by remember { mutableStateOf("review") }
+    var orders by remember { mutableStateOf<List<my.studiojana.net.Order>?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    var proof by remember { mutableStateOf<Pair<String, android.graphics.Bitmap?>?>(null) }
+    var reject by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(filter, reload) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/orders" + if (filter.isNotBlank()) "?status=$filter" else "") }
+            val a = o.optJSONArray("orders")
+            orders = if (a == null) emptyList() else List(a.length()) { my.studiojana.net.Order.from(a.getJSONObject(it)) }
+        }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("review" to "🔎 Perlu semak", "pending" to "⏳ Belum bayar", "paid" to "✅ Berjaya", "rejected" to "❌ Ditolak", "" to "Semua")
+            .forEach { (k, l) -> FilterChip(filter == k, { filter = k }, { Text(l) }) }
+    }
+    TextButton(onClick = { reload++ }) { Text("Muat semula") }
+    val list = orders
+    if (list == null) { CircularProgressIndicator(Modifier.size(24.dp)); return }
+    if (list.isEmpty()) Text("Tiada pesanan.", style = MaterialTheme.typography.bodySmall)
+    list.forEach { o ->
+        Card {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row {
+                    Text(o.pkg.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("RM" + String.format(Locale.US, "%.2f", o.amount / 100.0), fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    "👤 ${o.username.ifBlank { "-" }}" + (if (o.phone.isNotBlank()) " · 📞 +${o.phone}" else "") +
+                        " · " + (if (o.method == "toyyib") "ToyyibPay" else "QR manual") + " · " + o.status,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (o.ref.isNotBlank()) Text("Rujukan: ${o.ref}", style = MaterialTheme.typography.bodySmall)
+                Text(dateFmt.format(Date(o.createdAt)) + " · ${o.id}", style = MaterialTheme.typography.labelSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (o.method == "tng") TextButton(onClick = {
+                        run {
+                            val bytes = withContext(Dispatchers.IO) { ServerApi.adminBytes("/orders/${o.id}/proof") }
+                            proof = o.id to android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        }
+                    }) { Text("🧾 Resit") }
+                    if (o.status == "pending" || o.status == "review") {
+                        TextButton(onClick = {
+                            run { withContext(Dispatchers.IO) { ServerApi.adminPost("/orders/${o.id}", JSONObject().put("action", "approve")) }; reload++ }
+                        }) { Text("✅ Lulus") }
+                        TextButton(onClick = { reject = o.id }) { Text("❌ Tolak", color = MaterialTheme.colorScheme.error) }
+                    }
+                    if (o.method == "toyyib" && o.status == "pending") TextButton(onClick = {
+                        run { withContext(Dispatchers.IO) { ServerApi.adminPost("/orders/${o.id}", JSONObject().put("action", "check")) }; reload++ }
+                    }) { Text("↻ Semak") }
+                }
+            }
+        }
+    }
+    proof?.let { (_, bmp) ->
+        AlertDialog(
+            onDismissRequest = { proof = null },
+            title = { Text("Resit") },
+            text = {
+                if (bmp == null) Text("Tiada gambar resit (hanya no rujukan).")
+                else androidx.compose.foundation.Image(bmp.asImageBitmap(), "Resit", Modifier.fillMaxWidth())
+            },
+            confirmButton = { TextButton(onClick = { proof = null }) { Text("Tutup") } }
+        )
+    }
+    reject?.let { id ->
+        var why by remember(id) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { reject = null },
+            title = { Text("Tolak pesanan?") },
+            text = { OutlinedTextField(why, { why = it }, Modifier.fillMaxWidth(), label = { Text("Sebab (dipapar kepada user)") }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val w = why
+                    reject = null
+                    run { withContext(Dispatchers.IO) { ServerApi.adminPost("/orders/$id", JSONObject().put("action", "reject").put("note", w)) }; reload++ }
+                }) { Text("Tolak") }
+            },
+            dismissButton = { TextButton(onClick = { reject = null }) { Text("Batal") } }
+        )
+    }
+}
+
+@Composable
+private fun PaySection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var reload by remember { mutableStateOf(0) }
+    var cur by remember { mutableStateOf<JSONObject?>(null) }
+    var tyOn by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf("") }
+    var cat by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var sandbox by remember { mutableStateOf(false) }
+    var qr by remember { mutableStateOf(true) }
+    var feeCust by remember { mutableStateOf(false) }
+    var tngOn by remember { mutableStateOf(false) }
+    var pkgs by remember { mutableStateOf<List<my.studiojana.net.Package>>(emptyList()) }
+    var edit by remember { mutableStateOf<my.studiojana.net.Package?>(null) }
+    LaunchedEffect(reload) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/settings") }
+            cur = o
+            tyOn = o.optBoolean("ty_on"); cat = o.optString("ty_cat"); email = o.optString("ty_email")
+            sandbox = o.optBoolean("ty_sandbox"); qr = o.optBoolean("ty_qr"); feeCust = o.optBoolean("ty_fee_customer")
+            tngOn = o.optBoolean("tng_on")
+            val a = withContext(Dispatchers.IO) { ServerApi.adminGet("/packages") }.optJSONArray("packages")
+            pkgs = if (a == null) emptyList() else List(a.length()) { my.studiojana.net.Package.from(a.getJSONObject(it)) }
+        }
+    }
+    val qrPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) run {
+            val data = withContext(Dispatchers.IO) {
+                val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                val mime = ctx.contentResolver.getType(uri) ?: "image/png"
+                "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            }
+            withContext(Dispatchers.IO) { ServerApi.adminPost("/tngqr", JSONObject().put("image", data)) }
+            Toast.makeText(ctx, "QR disimpan", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---- pakej ----
+    Text("Pakej jualan", style = MaterialTheme.typography.titleSmall)
+    pkgs.forEach { p ->
+        Card {
+            Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(p.name + (if (p.tag.isNotBlank()) " · ${p.tag}" else "") + (if (!p.active) " (disembunyi)" else ""), fontWeight = FontWeight.Bold)
+                    Text(pkgSummary(p) + " · " + p.priceText, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { edit = p }) { Text("Edit") }
+            }
+        }
+    }
+    OutlinedButton(onClick = { edit = my.studiojana.net.Package(0, "", "coins", 100, 30, 0, 1000, "", true, 0) }) { Text("+ Tambah pakej") }
+
+    HorizontalDivider()
+    // ---- ToyyibPay ----
+    Text("ToyyibPay (bayaran online automatik)", style = MaterialTheme.typography.titleSmall)
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan ToyyibPay", Modifier.weight(1f)); Switch(tyOn, { tyOn = it }) }
+    OutlinedTextField(
+        key, { key = it }, Modifier.fillMaxWidth(), label = { Text("User Secret Key") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        supportingText = { Text(cur?.optString("ty_key")?.takeIf { it.isNotBlank() }?.let { "🔒 Tersimpan ($it) — biar kosong untuk kekalkan" } ?: "Belum diisi") }
+    )
+    OutlinedTextField(cat, { cat = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Category Code") }, singleLine = true)
+    OutlinedTextField(email, { email = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Emel resit (pilihan)") }, singleLine = true)
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("DuitNow QR (mesti aktif di akaun ToyyibPay)", Modifier.weight(1f)); Switch(qr, { qr = it }) }
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Caj ditanggung pembeli", Modifier.weight(1f)); Switch(feeCust, { feeCust = it }) }
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Mod ujian (sandbox dev.toyyibpay.com)", Modifier.weight(1f)); Switch(sandbox, { sandbox = it }) }
+    cur?.optString("callback_url")?.let {
+        Text("Callback URL (automatik): $it", style = MaterialTheme.typography.labelSmall)
+    }
+
+    HorizontalDivider()
+    // ---- QR manual ----
+    Text("QR manual (TNG / DuitNow)", style = MaterialTheme.typography.titleSmall)
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan bayaran QR manual", Modifier.weight(1f)); Switch(tngOn, { tngOn = it }) }
+    OutlinedButton(onClick = {
+        qrPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }) { Text("📷 Muat naik gambar QR") }
+    Text(
+        "Dapatkan QR: app TNG eWallet › Profile › Business › Dashboard › Biz QR › simpan gambar. Pesanan QR perlu anda lulus di tab 🧾 Pesanan.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    Button(onClick = {
+        run {
+            withContext(Dispatchers.IO) {
+                ServerApi.adminPost(
+                    "/settings", JSONObject().put("ty_on", if (tyOn) "1" else "0").put("ty_key", key).put("ty_cat", cat)
+                        .put("ty_email", email).put("ty_sandbox", if (sandbox) "1" else "0").put("ty_qr", if (qr) "1" else "0")
+                        .put("ty_fee_customer", if (feeCust) "1" else "0").put("tng_on", if (tngOn) "1" else "0")
+                )
+            }
+            key = ""
+            reload++
+            Toast.makeText(ctx, "Tetapan bayaran disimpan", Toast.LENGTH_SHORT).show()
+        }
+    }) { Text("Simpan tetapan bayaran") }
+
+    edit?.let { p0 ->
+        var name by remember(p0) { mutableStateOf(p0.name) }
+        var kind by remember(p0) { mutableStateOf(p0.kind) }
+        var coins by remember(p0) { mutableStateOf(p0.coins.toString()) }
+        var days by remember(p0) { mutableStateOf(p0.days.toString()) }
+        var daily by remember(p0) { mutableStateOf(p0.dailyLimit.toString()) }
+        var price by remember(p0) { mutableStateOf(String.format(Locale.US, "%.2f", p0.price / 100.0)) }
+        var tag by remember(p0) { mutableStateOf(p0.tag) }
+        var active by remember(p0) { mutableStateOf(p0.active) }
+        var sort by remember(p0) { mutableStateOf(p0.sort.toString()) }
+        AlertDialog(
+            onDismissRequest = { edit = null },
+            title = { Text(if (p0.id == 0) "Pakej baru" else "Edit pakej") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nama (cth 100 Koin)") }, singleLine = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(kind == "coins", { kind = "coins" }, { Text("🪙 Koin") })
+                        FilterChip(kind == "unlimited", { kind = "unlimited" }, { Text("♾ Unlimited") })
+                    }
+                    if (kind == "coins") NumField("Bilangan koin", coins, Modifier.fillMaxWidth()) { coins = it }
+                    else {
+                        NumField("Tempoh hari (0 = selamanya)", days, Modifier.fillMaxWidth()) { days = it }
+                        NumField("Had jana sehari (0 = tiada)", daily, Modifier.fillMaxWidth()) { daily = it }
+                    }
+                    OutlinedTextField(
+                        price, { v -> price = v.filter { it.isDigit() || it == '.' } }, Modifier.fillMaxWidth(),
+                        label = { Text("Harga (RM)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    OutlinedTextField(tag, { tag = it.take(20) }, Modifier.fillMaxWidth(), label = { Text("Label (cth Popular / Jimat) — pilihan") }, singleLine = true)
+                    NumField("Susunan (kecil dulu)", sort, Modifier.fillMaxWidth()) { sort = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) { Text("Papar kepada user", Modifier.weight(1f)); Switch(active, { active = it }) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val body = JSONObject().put("name", name).put("kind", kind).put("coins", coins.toIntOrNull() ?: 0)
+                        .put("days", days.toIntOrNull() ?: 0).put("daily_limit", daily.toIntOrNull() ?: 0).put("price", price)
+                        .put("tag", tag).put("active", active).put("sort", sort.toIntOrNull() ?: 0)
+                    val id = p0.id
+                    edit = null
+                    run {
+                        withContext(Dispatchers.IO) { ServerApi.adminPost("/packages" + if (id > 0) "/$id" else "", body) }
+                        reload++
+                    }
+                }) { Text("Simpan") }
+            },
+            dismissButton = {
+                Row {
+                    if (p0.id > 0) TextButton(onClick = {
+                        val id = p0.id
+                        edit = null
+                        run { withContext(Dispatchers.IO) { ServerApi.adminDelete("/packages/$id") }; reload++ }
+                    }) { Text("Padam", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { edit = null }) { Text("Batal") }
+                }
+            }
+        )
+    }
 }
 
 @Composable

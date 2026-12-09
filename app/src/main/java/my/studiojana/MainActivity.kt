@@ -75,6 +75,12 @@ class MainActivity : ComponentActivity() {
     /** Ambil gambar yang dikongsi dari app lain. */
     private fun handleShare(intent: Intent?) {
         if (intent == null) return
+        // kembali dari halaman bayaran (studiojana://pay)
+        if (intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "studiojana") {
+            my.studiojana.ui.AppNav.go.value = my.studiojana.ui.AppNav.BUY
+            my.studiojana.ui.PayBus.returned.value++
+            return
+        }
         val uris: List<Uri> = when (intent.action) {
             Intent.ACTION_SEND ->
                 listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
@@ -113,7 +119,7 @@ fun MainScreen() {
     // Butang Back: kembali ke Utama dulu
     androidx.activity.compose.BackHandler(enabled = tab != 5) { tab = 5 }
 
-    val titles = listOf("Jana Video AI", "Jana Gambar AI", "Galeri", "Tetapan", "Produk Hot", "", "🎡 Earn Koin", "Akaun Saya")
+    val titles = listOf("Jana Video AI", "Jana Gambar AI", "Galeri", "Tetapan", "Produk Hot", "", "🎡 Earn Koin", "Akaun Saya", "💳 Beli Pakej")
     Box(Modifier.fillMaxSize().background(my.studiojana.ui.Brand.background)) {
         Scaffold(
             containerColor = androidx.compose.ui.graphics.Color.Transparent,
@@ -188,6 +194,7 @@ fun MainScreen() {
                     4 -> HotScreen()
                     6 -> my.studiojana.ui.EarnScreen()
                     7 -> my.studiojana.ui.AccountScreen()
+                    8 -> my.studiojana.ui.BuyScreen()
                     else -> SettingsScreen()
                 }
             }
