@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -79,10 +81,15 @@ fun ActivationScreen() {
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Spacer(Modifier.height(32.dp))
-            Text(
-                "🎬",
-                fontSize = 64.sp,
-                modifier = Modifier.pointerInput(Unit) {
+            // Logo sama seperti ikon launcher (tekan 7 kali = login admin)
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(my.studiojana.R.drawable.ic_launcher_foreground),
+                contentDescription = "Studio Jana",
+                modifier = Modifier
+                    .size(108.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+                    .background(androidx.compose.ui.res.colorResource(my.studiojana.R.color.ic_bg))
+                    .pointerInput(Unit) {
                     detectTapGestures(onTap = {
                         val now = System.currentTimeMillis()
                         taps = if (now - lastTap < 3000) taps + 1 else 1
