@@ -78,16 +78,20 @@ data class LedgerItem(val delta: Int, val kind: String, val note: String, val at
 data class Package(
     val id: Int, val name: String, val kind: String, val coins: Int, val days: Int,
     val dailyLimit: Int, val price: Int, val tag: String, val active: Boolean, val sort: Int,
+    val discount: Int = 0, val finalPrice: Int = price,
 ) {
-    val priceText get() = "RM" + String.format(java.util.Locale.US, "%.2f", price / 100.0)
+    /** Harga yang dibayar (selepas diskaun). */
+    val priceText get() = "RM" + String.format(java.util.Locale.US, "%.2f", finalPrice / 100.0)
+    val oldPriceText get() = "RM" + String.format(java.util.Locale.US, "%.2f", price / 100.0)
     fun json(): JSONObject = JSONObject().put("name", name).put("kind", kind).put("coins", coins).put("days", days)
         .put("daily_limit", dailyLimit).put("price", String.format(java.util.Locale.US, "%.2f", price / 100.0))
-        .put("tag", tag).put("active", active).put("sort", sort)
+        .put("tag", tag).put("active", active).put("sort", sort).put("discount", discount)
 
     companion object {
         fun from(o: JSONObject) = Package(
             o.optInt("id"), o.optString("name"), o.optString("kind"), o.optInt("coins"), o.optInt("days"),
-            o.optInt("daily_limit"), o.optInt("price"), o.optString("tag"), o.optBoolean("active", true), o.optInt("sort")
+            o.optInt("daily_limit"), o.optInt("price"), o.optString("tag"), o.optBoolean("active", true), o.optInt("sort"),
+            o.optInt("discount"), o.optInt("final_price", o.optInt("price"))
         )
     }
 }

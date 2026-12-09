@@ -221,7 +221,10 @@ fun BuyScreen() {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(p.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(pkgSummary(p) + " · " + p.priceText, color = Brand.TextDim)
+                Text(
+                    pkgSummary(p) + " · " + p.priceText + (if (p.discount > 0) "  (diskaun ${p.discount}%, asal ${p.oldPriceText})" else ""),
+                    color = Brand.TextDim
+                )
                 Text("Pilih cara bayaran", fontWeight = FontWeight.SemiBold)
                 if (methods.toyyib) {
                     MethodRow("⚡", "Bayar online — automatik", "FPX online banking / DuitNow QR. Koin masuk serta-merta.") { start(p, "toyyib") }
@@ -277,15 +280,22 @@ private fun PackageCard(p: Package, onClick: () -> Unit) {
                 Text(pkgSummary(p), color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(p.priceText, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                if (p.discount > 0) {
+                    Text(
+                        p.oldPriceText, color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                    )
+                }
+                Text(p.priceText, color = if (p.discount > 0) Color(0xFFFFD54F) else Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("Beli ›", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
             }
         }
-        if (p.tag.isNotBlank()) {
+        if (p.tag.isNotBlank() || p.discount > 0) {
             val t = rememberInfiniteTransition(label = "tag")
             val sc by t.animateFloat(1f, 1.08f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "sc")
             Text(
-                p.tag, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                listOfNotNull(p.discount.takeIf { it > 0 }?.let { "🔥 -$it%" }, p.tag.ifBlank { null }).joinToString(" · "),
+                color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp,
                 modifier = Modifier.align(Alignment.TopEnd).scale(sc).clip(RoundedCornerShape(50))
                     .background(Color(0xFFFFD54F)).padding(horizontal = 8.dp, vertical = 2.dp)
             )

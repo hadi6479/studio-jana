@@ -69,7 +69,7 @@ let schemaOk = false;
 async function ensureSchema(env) {
   if (schemaOk) return;
   const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
-  if (v && +v.v >= 4) { schemaOk = true; return; }
+  if (v && +v.v >= 5) { schemaOk = true; return; }
   const cols = [
     "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
     "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
@@ -94,7 +94,8 @@ async function ensureSchema(env) {
     "CREATE TABLE IF NOT EXISTS spins (id TEXT PRIMARY KEY, code TEXT NOT NULL, prize INTEGER NOT NULL, link TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)",
   ];
   for (const q of stmts) await env.DB.prepare(q).run();
-  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '4') ON CONFLICT(k) DO UPDATE SET v = '4'").run();
+  try { await env.DB.prepare("ALTER TABLE packages ADD COLUMN discount INTEGER NOT NULL DEFAULT 0").run(); } catch (_) {}
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '5') ON CONFLICT(k) DO UPDATE SET v = '5'").run();
   schemaOk = true;
 }
 
@@ -442,7 +443,9 @@ async function applyPackage(env, code, k, kind, label) {
 const rm = (cents) => "RM" + (cents / 100).toFixed(2);
 const tyHost = (s) => (s.ty_sandbox === "1" ? "https://dev.toyyibpay.com" : "https://toyyibpay.com");
 const clean = (v, n) => String(v || "").replace(/[^A-Za-z0-9 _]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
-const pkgOut = (p) => ({ id: p.id, name: p.name, kind: p.kind, coins: p.coins, days: p.days, daily_limit: p.daily_limit, price: p.price, tag: p.tag, active: !!p.active, sort: p.sort });
+/** Harga selepas diskaun (sen), minimum RM1. */
+const finalPrice = (p) => Math.max(100, Math.round(p.price * (100 - Math.min(Math.max(p.discount || 0, 0), 90)) / 100));
+const pkgOut = (p) => ({ id: p.id, name: p.name, kind: p.kind, coins: p.coins, days: p.days, daily_limit: p.daily_limit, price: p.price, discount: p.discount || 0, final_price: finalPrice(p), tag: p.tag, active: !!p.active, sort: p.sort });
 
 async function listPackages(env, all) {
   const { results } = await env.DB.prepare(
@@ -470,6 +473,7 @@ async function createOrder(req, env, c, url) {
   if (method === "tng" && !m.tng) return err(400, "Bayaran QR belum diaktifkan admin");
   const id = "SJ" + Date.now().toString(36).toUpperCase() + rand(3).toUpperCase();
   const now = Date.now();
+  const amount = finalPrice(p);
   let billCode = "", payUrl = "";
   if (method === "toyyib") {
     const base = url.origin;
@@ -477,10 +481,10 @@ async function createOrder(req, env, c, url) {
       userSecretKey: s.ty_key,
       categoryCode: s.ty_cat,
       billName: clean("Studio Jana " + p.name, 30) || "Studio Jana",
-      billDescription: clean(`${p.name} untuk ${c.username || c.code}`, 100) || "Pakej Studio Jana",
+      billDescription: clean(`${p.name}${p.discount ? ` diskaun ${p.discount}` : ""} untuk ${c.username || c.code}`, 100) || "Pakej Studio Jana",
       billPriceSetting: "1",
       billPayorInfo: "0",
-      billAmount: String(p.price),
+      billAmount: String(amount),
       billReturnUrl: `${base}/v1/pay/return`,
       billCallbackUrl: `${base}/v1/pay/callback`,
       billExternalReferenceNo: id,
@@ -505,8 +509,8 @@ async function createOrder(req, env, c, url) {
   }
   await env.DB.prepare(
     "INSERT INTO orders(id, code, pkg, amount, method, status, bill_code, created_at) VALUES(?, ?, ?, ?, ?, 'pending', ?, ?)"
-  ).bind(id, c.code, JSON.stringify(pkgOut(p)), p.price, method, billCode, now).run();
-  return json({ ok: true, order_id: id, method, amount: p.price, pay_url: payUrl, qr_url: method === "tng" ? `${url.origin}/v1/pay/tngqr` : "" });
+  ).bind(id, c.code, JSON.stringify(pkgOut(p)), amount, method, billCode, now).run();
+  return json({ ok: true, order_id: id, method, amount, pay_url: payUrl, qr_url: method === "tng" ? `${url.origin}/v1/pay/tngqr` : "" });
 }
 
 /** Tandakan pesanan berjaya & masukkan pakej (sekali sahaja). */
@@ -800,12 +804,13 @@ async function admin(req, env, url, parts) {
       if (price < 100) return err(400, "Harga minimum RM1.00");
       const vals = [String(b.name).trim().slice(0, 40), kind, kind === "coins" ? Math.max(parseInt(b.coins) || 0, 1) : 0,
         Math.max(parseInt(b.days) || 0, 0), Math.max(parseInt(b.daily_limit) || 0, 0), price,
-        String(b.tag || "").trim().slice(0, 20), b.active === false ? 0 : 1, parseInt(b.sort) || 0];
+        String(b.tag || "").trim().slice(0, 20), b.active === false ? 0 : 1, parseInt(b.sort) || 0,
+        Math.min(Math.max(parseInt(b.discount) || 0, 0), 90)];
       if (id) {
-        await env.DB.prepare("UPDATE packages SET name=?, kind=?, coins=?, days=?, daily_limit=?, price=?, tag=?, active=?, sort=? WHERE id=?")
+        await env.DB.prepare("UPDATE packages SET name=?, kind=?, coins=?, days=?, daily_limit=?, price=?, tag=?, active=?, sort=?, discount=? WHERE id=?")
           .bind(...vals, id).run();
       } else {
-        await env.DB.prepare("INSERT INTO packages(name, kind, coins, days, daily_limit, price, tag, active, sort) VALUES(?,?,?,?,?,?,?,?,?)")
+        await env.DB.prepare("INSERT INTO packages(name, kind, coins, days, daily_limit, price, tag, active, sort, discount) VALUES(?,?,?,?,?,?,?,?,?,?)")
           .bind(...vals).run();
       }
       return json({ ok: true });

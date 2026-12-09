@@ -727,8 +727,15 @@ private fun PaySection(run: (suspend () -> Unit) -> Unit) {
         Card {
             Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(p.name + (if (p.tag.isNotBlank()) " · ${p.tag}" else "") + (if (!p.active) " (disembunyi)" else ""), fontWeight = FontWeight.Bold)
-                    Text(pkgSummary(p) + " · " + p.priceText, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        p.name + (if (p.discount > 0) " 🔥-${p.discount}%" else "") + (if (p.tag.isNotBlank()) " · ${p.tag}" else "") +
+                            (if (!p.active) " (disembunyi)" else ""),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        pkgSummary(p) + " · " + (if (p.discount > 0) "${p.oldPriceText} → ${p.priceText} (-${p.discount}%)" else p.priceText),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 TextButton(onClick = { edit = p }) { Text("Edit") }
             }
@@ -790,6 +797,7 @@ private fun PaySection(run: (suspend () -> Unit) -> Unit) {
         var tag by remember(p0) { mutableStateOf(p0.tag) }
         var active by remember(p0) { mutableStateOf(p0.active) }
         var sort by remember(p0) { mutableStateOf(p0.sort.toString()) }
+        var disc by remember(p0) { mutableStateOf(p0.discount.toString()) }
         AlertDialog(
             onDismissRequest = { edit = null },
             title = { Text(if (p0.id == 0) "Pakej baru" else "Edit pakej") },
@@ -810,6 +818,15 @@ private fun PaySection(run: (suspend () -> Unit) -> Unit) {
                         label = { Text("Harga (RM)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
+                    NumField("Diskaun promosi % (0 = tiada, maks 90)", disc, Modifier.fillMaxWidth()) { disc = it.take(2) }
+                    val pc = price.toDoubleOrNull() ?: 0.0
+                    val d = (disc.toIntOrNull() ?: 0).coerceIn(0, 90)
+                    if (d > 0 && pc > 0) {
+                        Text(
+                            "Harga promosi: RM" + String.format(Locale.US, "%.2f", maxOf(1.0, pc * (100 - d) / 100)),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     OutlinedTextField(tag, { tag = it.take(20) }, Modifier.fillMaxWidth(), label = { Text("Label (cth Popular / Jimat) — pilihan") }, singleLine = true)
                     NumField("Susunan (kecil dulu)", sort, Modifier.fillMaxWidth()) { sort = it }
                     Row(verticalAlignment = Alignment.CenterVertically) { Text("Papar kepada user", Modifier.weight(1f)); Switch(active, { active = it }) }
@@ -820,6 +837,7 @@ private fun PaySection(run: (suspend () -> Unit) -> Unit) {
                     val body = JSONObject().put("name", name).put("kind", kind).put("coins", coins.toIntOrNull() ?: 0)
                         .put("days", days.toIntOrNull() ?: 0).put("daily_limit", daily.toIntOrNull() ?: 0).put("price", price)
                         .put("tag", tag).put("active", active).put("sort", sort.toIntOrNull() ?: 0)
+                        .put("discount", (disc.toIntOrNull() ?: 0).coerceIn(0, 90))
                     val id = p0.id
                     edit = null
                     run {
