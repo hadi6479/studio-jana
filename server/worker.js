@@ -160,7 +160,7 @@ async function activate(req, env) {
 
 async function proxyNexabot(env, path, req) {
   const s = await settings(env);
-  if (!s.nx_key) return err(503, "Server belum ada API key Nexabot. Hubungi admin.");
+  if (!s.nx_key) return err(503, "Server belum ada API key. Hubungi admin.");
   return fetch(NX + path, {
     method: req ? req.method : "GET",
     headers: { "x-api-key": s.nx_key, "content-type": "application/json" },
@@ -295,7 +295,7 @@ async function admin(req, env, url, parts) {
   }
 
   if (what === "credit") {
-    if (!s.nx_key) return err(400, "Tiada key Nexabot");
+    if (!s.nx_key) return err(400, "Tiada API key");
     const r = await fetch(NX + "/api/v1/api/credit", { headers: { "x-api-key": s.nx_key } });
     return new Response(r.body, { status: r.status, headers: { "content-type": "application/json" } });
   }

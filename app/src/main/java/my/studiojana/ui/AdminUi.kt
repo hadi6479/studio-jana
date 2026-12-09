@@ -337,7 +337,7 @@ private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
         style = MaterialTheme.typography.bodySmall
     )
     OutlinedTextField(
-        nx, { nx = it }, Modifier.fillMaxWidth(), label = { Text("API key Nexabot (nxb_…)") }, singleLine = true,
+        nx, { nx = it }, Modifier.fillMaxWidth(), label = { Text("API key AI video & gambar (nxb_…)") }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         supportingText = { Text(o?.optString("nx_key")?.takeIf { it.isNotBlank() }?.let { "🔒 Tersimpan ($it)" } ?: "Belum diisi") }
     )
@@ -374,9 +374,9 @@ private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
         OutlinedButton(onClick = {
             run {
                 val c = withContext(Dispatchers.IO) { ServerApi.adminGet("/credit") }
-                Toast.makeText(ctx, "Baki Nexabot: ${c.optDouble("credit")} kredit", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "Baki kredit AI: ${c.optDouble("credit")} kredit", Toast.LENGTH_LONG).show()
             }
-        }) { Text("Baki Nexabot") }
+        }) { Text("Baki kredit AI") }
     }
 }
 

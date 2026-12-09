@@ -93,7 +93,7 @@ object NexaApi {
                 // sesetengah server pulangkan URL dan bukan fail
                 val o = JSONObject(r.body?.string().orEmpty())
                 val url = o.optString("url").ifBlank { o.optJSONObject("job")?.optString("url").orEmpty() }
-                if (url.isBlank()) throw ApiException(r.code, "Nexabot: fail belum sedia")
+                if (url.isBlank()) throw ApiException(r.code, "Fail belum sedia")
                 fetch(url, dest)
                 return
             }
@@ -134,7 +134,7 @@ object NexaApi {
         val o = post("/v1/image", b)
         ServerApi.refreshQuietly()
         val url = o.optJSONObject("image")?.optString("url").orEmpty()
-        if (url.isBlank()) throw ApiException(0, "Nexabot tak pulangkan URL gambar")
+        if (url.isBlank()) throw ApiException(0, "Server tak pulangkan URL gambar")
         val req = Request.Builder().url(url).get().build()
         http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, "Muat turun gambar gagal (HTTP ${r.code})")

@@ -175,13 +175,13 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
     ) {
         HeroBanner(
             "🖼️", "Jana Gambar AI",
-            (if (vm.provider == "nexabot") "Nano Banana Pro (Nexabot)" else "Nano Banana (Gemini)") +
+            (if (vm.provider == "nexabot") "Nano Banana Pro" else "Nano Banana (Gemini)") +
                 " · 1 hingga 4 gambar sekali jana"
         )
 
         StepCard(0, "Percuma: jana dalam Google Flow") {
             Text(
-                "Jana gambar dalam Flow guna akaun kau (percuma), kemudian tekan Share pada gambar " +
+                "Jana gambar dalam Flow guna akaun anda (percuma), kemudian tekan Share pada gambar " +
                     "dan pilih \"Jana video (Studio Jana)\". Gambar terus masuk ke skrin Video.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

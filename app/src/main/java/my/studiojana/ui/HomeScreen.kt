@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -133,7 +135,7 @@ fun HomeScreen(
         }
 
         // ---- jalan pintas ----
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("🎬", "Jana Video AI", "Gambar → Video", Brand.tile(Color(0xFF7C3AED), Color(0xFFA855F7)), Modifier.weight(1f), onVideo)
             Tile("🖼️", "Jana Gambar AI", "Nano Banana Pro", Brand.tile(Color(0xFF2563EB), Color(0xFF38BDF8)), Modifier.weight(1f), onImage)
             Tile("🗂️", "Galeri", "Koleksi hasil", Brand.tile(Color(0xFF0D9488), Color(0xFF2DD4BF)), Modifier.weight(1f), onGallery)
@@ -189,9 +191,9 @@ fun HomeScreen(
 @Composable
 private fun Tile(emoji: String, title: String, sub: String, bg: Brush, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.aspectRatio(0.78f).clip(RoundedCornerShape(18.dp)).background(bg)
+        modifier.fillMaxHeight().heightIn(min = 120.dp).clip(RoundedCornerShape(18.dp)).background(bg)
             .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick).padding(8.dp),
+            .clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -199,7 +201,9 @@ private fun Tile(emoji: String, title: String, sub: String, bg: Brush, modifier:
         Spacer(Modifier.height(6.dp))
         Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Text(sub, color = Color.White.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(sub, color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp, lineHeight = 12.sp, maxLines = 2,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
