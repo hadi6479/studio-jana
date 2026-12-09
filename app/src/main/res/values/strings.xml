@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Studio Jana</string>
+    <string name="ranking_service_label">Studio Jana · Produk Hot</string>
+    <string name="ranking_service_desc">Kumpul produk hot sale dari halaman Product ranking TikTok Shop (kategori Rumah &amp; dapur): gambar, jumlah terjual, komisen dan pautan produk. Hanya berjalan bila anda tekan Mula pada butang terapung.</string>
 </resources>

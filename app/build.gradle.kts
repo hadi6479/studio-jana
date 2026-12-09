@@ -12,8 +12,8 @@ android {
         applicationId = "my.studiojana"
         minSdk = 29
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.1"
+        versionCode = 13
+        versionName = "2.2"
     }
 
     buildTypes {
@@ -58,4 +58,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
+
+    // OCR dalam telefon untuk baca halaman Product ranking TikTok (teks Lynx tiada dalam Accessibility)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -40,6 +41,7 @@ import my.studiojana.data.Library
 import my.studiojana.data.SharedInbox
 import my.studiojana.ui.AppTheme
 import my.studiojana.ui.GalleryScreen
+import my.studiojana.ui.HotScreen
 import my.studiojana.ui.ImageScreen
 import my.studiojana.ui.SettingsScreen
 import my.studiojana.ui.VideoScreen
@@ -86,7 +88,7 @@ fun MainScreen() {
         if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    val titles = listOf("Jana Video", "Jana Gambar", "Galeri", "Tetapan")
+    val titles = listOf("Jana Video", "Jana Gambar", "Galeri", "Tetapan", "Produk Hot")
     Scaffold(
         topBar = {
             TopAppBar(
@@ -115,6 +117,10 @@ fun MainScreen() {
                     },
                     label = { Text("Galeri") }
                 )
+                NavigationBarItem(
+                    selected = tab == 4, onClick = { tab = 4 },
+                    icon = { Icon(Icons.Default.ShoppingCart, null) }, label = { Text("Hot") }
+                )
             }
         }
     ) { pad ->
@@ -123,6 +129,7 @@ fun MainScreen() {
                 0 -> VideoScreen()
                 1 -> ImageScreen()
                 2 -> GalleryScreen(items)
+                4 -> HotScreen()
                 else -> SettingsScreen()
             }
         }

@@ -7,6 +7,7 @@ import coil.decode.VideoFrameDecoder
 import my.studiojana.data.Library
 import my.studiojana.data.Prefs
 import my.studiojana.data.Saved
+import my.studiojana.hot.HotStore
 import my.studiojana.work.Notif
 
 class App : Application(), ImageLoaderFactory {
@@ -15,6 +16,7 @@ class App : Application(), ImageLoaderFactory {
         Prefs.init(this)
         Library.init(this)
         Saved.init(this)
+        HotStore.init(this)
         Notif.createChannels(this)
     }
 
