@@ -346,7 +346,6 @@ class ImageVM(app: Application) : BaseGenVM(app) {
     fun generate() {
         if (!validate()) return
         if (!accountOk()) return
-        }
         submit(Kind.IMAGE, listOf(inputs.toList()), count, mapOf("provider" to provider))
         message = "$count gambar sedang dijana di latar belakang. Lihat di Galeri."
     }
