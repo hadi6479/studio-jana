@@ -34,6 +34,7 @@ data class Account(
     val earnedTotal: Int = 0,
     val totalUsed: Int = 0,
     val createdAt: Long = 0,
+    val phone: String = "",
 ) {
     companion object {
         fun from(o: JSONObject): Account {
@@ -45,7 +46,7 @@ data class Account(
                 c.optInt("omni", 1), c.optInt("veo", 1), c.optInt("image", 1),
                 k.optString("telegram"), k.optString("whatsapp"),
                 o.optString("username"), o.optInt("spent_total"), o.optInt("earned_total"),
-                o.optInt("total_used"), o.optLong("created_at")
+                o.optInt("total_used"), o.optLong("created_at"), o.optString("phone")
             )
         }
     }
@@ -191,8 +192,20 @@ object ServerApi {
     fun login(username: String, password: String): Account =
         signedIn(publicPost("/v1/login", JSONObject().put("username", username.trim().lowercase()).put("password", password)))
 
-    fun signup(username: String, password: String): Account =
-        signedIn(publicPost("/v1/signup", JSONObject().put("username", username.trim().lowercase()).put("password", password)))
+    fun signup(username: String, phone: String, password: String): Account =
+        signedIn(
+            publicPost(
+                "/v1/signup",
+                JSONObject().put("username", username.trim().lowercase()).put("phone", phone.trim()).put("password", password)
+            )
+        )
+
+    /** Tambah / tukar no telefon akaun. */
+    fun setPhone(phone: String): Account {
+        val a = Account.from(postJson("/v1/phone", JSONObject().put("phone", phone.trim())))
+        account.value = a
+        return a
+    }
 
     /** Muat semula status langganan. */
     fun me(): Account {

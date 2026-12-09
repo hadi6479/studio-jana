@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Switch
@@ -176,7 +177,23 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
         Toast.makeText(ctx, "Disalin", Toast.LENGTH_SHORT).show()
     }
 
-    Text("Cipta kod baru", style = MaterialTheme.typography.titleSmall)
+    // ---- carian user ----
+    OutlinedTextField(
+        q, { q = it }, Modifier.fillMaxWidth(),
+        label = { Text("🔍 Cari nama pengguna / no telefon / kod") }, singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { reload++ }),
+        trailingIcon = {
+            if (q.isNotBlank()) TextButton(onClick = { q = ""; reload++ }) { Text("✕") }
+        }
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { reload++ }, modifier = Modifier.weight(1f)) { Text("🔍 Cari") }
+        OutlinedButton(onClick = { q = ""; reload++ }, modifier = Modifier.weight(1f)) { Text("Semua user") }
+    }
+    HorizontalDivider()
+
+    Text("Cipta kupon baru", style = MaterialTheme.typography.titleSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(kind == "coins", { kind = "coins" }, { Text("🪙 Koin") })
         FilterChip(kind == "unlimited", { kind = "unlimited" }, { Text("♾ Unlimited") })
@@ -203,7 +220,7 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
             made = if (a == null) emptyList() else List(a.length()) { a.getString(it) }
             reload++
         }
-    }) { Text("Cipta kod") }
+    }) { Text("Cipta kupon") }
     if (made.isNotEmpty()) {
         Card {
             Column(Modifier.padding(10.dp)) {
@@ -212,8 +229,8 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
                 Row {
                     TextButton(onClick = { copy(made.joinToString("\n")) }) { Text("Salin") }
                     TextButton(onClick = {
-                        val msg = "Kod aktivasi Studio Jana anda:\n" + made.joinToString("\n") +
-                            "\n\nBuka app Studio Jana, masukkan kod ini untuk aktifkan."
+                        val msg = "Kod kupon Studio Jana anda:\n" + made.joinToString("\n") +
+                            "\n\nBuka app Studio Jana › log masuk › tekan cip koin di atas (Akaun Saya) › Aktifkan kupon."
                         ctx.startActivity(
                             Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Hantar kod")
                         )
@@ -228,10 +245,7 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
         Text("Semua user & kod (${codes.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
         TextButton(onClick = { reload++ }) { Text("Muat semula") }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(q, { q = it }, Modifier.weight(1f), label = { Text("Cari nama pengguna / kod / nota") }, singleLine = true)
-        TextButton(onClick = { reload++ }) { Text("Cari") }
-    }
+
     codes.forEach { c ->
         val code = c.optString("code")
         val unlimited = c.optString("kind") == "unlimited"
@@ -254,6 +268,15 @@ private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
                         fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f)
                     )
                     Text(status, style = MaterialTheme.typography.labelSmall)
+                }
+                val ph = c.optString("phone")
+                if (ph.isNotBlank()) {
+                    Text(
+                        "📞 +$ph  (tekan untuk WhatsApp)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { openContact(ctx, ph, true) }
+                    )
                 }
                 if (c.optString("note").isNotBlank()) Text(c.optString("note"), style = MaterialTheme.typography.bodySmall)
                 Text(

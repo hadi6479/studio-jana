@@ -107,11 +107,11 @@ fun LoginDialog() {
     val need by ServerApi.needLogin.collectAsStateWithLifecycle()
     if (!need) return
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(0) } // 0 log masuk, 1 daftar, 2 kod
+    var tab by remember { mutableStateOf(0) } // 0 log masuk, 1 daftar
+    var phone by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val float = rememberInfiniteTransition(label = "logo")
@@ -122,9 +122,9 @@ fun LoginDialog() {
     fun submit() {
         err = ""
         when {
-            tab == 2 && code.isBlank() -> { err = "Masukkan kod"; return }
-            tab != 2 && user.trim().length < 3 -> { err = "Nama pengguna sekurang-kurangnya 3 aksara"; return }
-            tab != 2 && pw.length < 6 -> { err = "Kata laluan sekurang-kurangnya 6 aksara"; return }
+            user.trim().length < 3 -> { err = if (tab == 0) "Masukkan nama pengguna atau no telefon" else "Nama pengguna sekurang-kurangnya 3 aksara"; return }
+            tab == 1 && phone.filter { it.isDigit() }.length < 9 -> { err = "Masukkan no telefon yang sah"; return }
+            pw.length < 6 -> { err = "Kata laluan sekurang-kurangnya 6 aksara"; return }
             tab == 1 && pw != pw2 -> { err = "Kata laluan tidak sama"; return }
         }
         busy = true
@@ -133,8 +133,7 @@ fun LoginDialog() {
                 withContext(Dispatchers.IO) {
                     when (tab) {
                         0 -> ServerApi.login(user, pw)
-                        1 -> ServerApi.signup(user, pw)
-                        else -> ServerApi.activate(code)
+                        else -> ServerApi.signup(user, phone, pw)
                     }
                 }
             } catch (e: Exception) {
@@ -165,7 +164,7 @@ fun LoginDialog() {
             )
             Text("Studio Jana", fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Log masuk atau daftar akaun untuk jana video & gambar AI, dan kumpul koin percuma.",
+                "Log masuk atau daftar akaun untuk jana video & gambar AI, kumpul koin percuma dan tebus kupon.",
                 textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = Brand.TextDim
             )
             // tab
@@ -173,7 +172,7 @@ fun LoginDialog() {
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(Brand.Surface2).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf("Log masuk", "Daftar", "Kod").forEachIndexed { i, t ->
+                listOf("Log masuk", "Daftar").forEachIndexed { i, t ->
                     Box(
                         Modifier.weight(1f).clip(RoundedCornerShape(50))
                             .background(if (tab == i) Brand.gradient else Brand.tile(Color.Transparent, Color.Transparent))
@@ -184,17 +183,19 @@ fun LoginDialog() {
             }
             AnimatedContent(tab, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (t == 2) {
-                        OutlinedTextField(
-                            code, { code = it.uppercase(); err = "" }, Modifier.fillMaxWidth(),
-                            label = { Text("Kod aktivasi (cth SJ-ABCD-1234)") }, singleLine = true
-                        )
-                        Text("Kod daripada admin untuk pakej unlimited / koin.", style = MaterialTheme.typography.bodySmall, color = Brand.TextDim)
-                    } else {
+                    run {
                         OutlinedTextField(
                             user, { user = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' }.take(20); err = "" },
-                            Modifier.fillMaxWidth(), label = { Text("Nama pengguna") }, singleLine = true
+                            Modifier.fillMaxWidth(),
+                            label = { Text(if (t == 0) "Nama pengguna atau no telefon" else "Nama pengguna") }, singleLine = true
                         )
+                        if (t == 1) {
+                            OutlinedTextField(
+                                phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(15); err = "" },
+                                Modifier.fillMaxWidth(), label = { Text("No telefon (cth 0123456789)") }, singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                            )
+                        }
                         OutlinedTextField(
                             pw, { pw = it; err = "" }, Modifier.fillMaxWidth(), label = { Text("Kata laluan") }, singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
@@ -213,7 +214,7 @@ fun LoginDialog() {
             }
             if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
             GradientButton(
-                when (tab) { 0 -> "Log masuk"; 1 -> "Daftar akaun"; else -> "Aktifkan kod" },
+                if (tab == 0) "Log masuk" else "Daftar akaun",
                 enabled = !busy, onClick = { submit() }, modifier = Modifier.fillMaxWidth()
             )
             if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -372,9 +373,39 @@ fun BlockedDialog() {
     }
 }
 
+/** Akaun lama tanpa no telefon: minta tambah. */
+@Composable
+private fun PhoneCard() {
+    val scope = rememberCoroutineScope()
+    var phone by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brand.Surface)
+            .border(1.dp, Brand.Orange, RoundedCornerShape(20.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("📞 Tambah no telefon", fontWeight = FontWeight.Bold)
+        Text("No telefon diperlukan supaya admin boleh bantu akaun anda.", fontSize = 12.sp, color = Brand.TextDim)
+        OutlinedTextField(
+            phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(15); err = "" }, Modifier.fillMaxWidth(),
+            label = { Text("No telefon (cth 0123456789)") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+        )
+        if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        GradientButton("Simpan", enabled = !busy && phone.length >= 9, onClick = {
+            busy = true
+            scope.launch {
+                try { withContext(Dispatchers.IO) { ServerApi.setPhone(phone) } } catch (e: Exception) { err = e.message ?: "Gagal" }
+                busy = false
+            }
+        }, modifier = Modifier.fillMaxWidth())
+    }
+}
+
 /** Kad "Aktifkan langganan dengan kupon" dalam Akaun Saya. */
 @Composable
-fun CouponCard() {
+fun CouponCard(onDone: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var code by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -402,6 +433,7 @@ fun CouponCard() {
                 try {
                     ok = withContext(Dispatchers.IO) { ServerApi.redeem(code) }
                     code = ""
+                    onDone()
                 } catch (e: Exception) {
                     err = e.message ?: "Gagal"
                 }
@@ -516,7 +548,8 @@ fun AccountScreen() {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    "👤 " + (acc?.username?.ifBlank { null } ?: acc?.code ?: ""),
+                    "👤 " + (acc?.username?.ifBlank { null } ?: acc?.code ?: "") +
+                        (acc?.phone?.takeIf { it.isNotBlank() }?.let { "  ·  📞 +$it" } ?: ""),
                     color = Color.White, fontWeight = FontWeight.SemiBold
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -552,7 +585,8 @@ fun AccountScreen() {
                 OutlinedButton(onClick = { reload++ }, modifier = Modifier.weight(1f).height(52.dp)) { Text("↻ Muat semula") }
             }
         }
-        item { CouponCard() }
+        if (acc != null && acc.phone.isBlank()) item { PhoneCard() }
+        item { CouponCard { reload++ } }
         item {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Brand.Surface).padding(14.dp),

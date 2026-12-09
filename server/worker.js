@@ -66,13 +66,13 @@ let schemaOk = false;
 async function ensureSchema(env) {
   if (schemaOk) return;
   const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
-  if (v && +v.v >= 2) { schemaOk = true; return; }
+  if (v && +v.v >= 3) { schemaOk = true; return; }
   const cols = [
     "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
     "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
     "streak INTEGER NOT NULL DEFAULT 0", "streak_day TEXT NOT NULL DEFAULT ''",
     "spins_day TEXT NOT NULL DEFAULT ''", "spins_today INTEGER NOT NULL DEFAULT 0",
-    "links_used TEXT NOT NULL DEFAULT ''", "link_ptr INTEGER NOT NULL DEFAULT 0",
+    "links_used TEXT NOT NULL DEFAULT ''", "link_ptr INTEGER NOT NULL DEFAULT 0", "phone TEXT",
   ];
   for (const c of cols) {
     try { await env.DB.prepare("ALTER TABLE codes ADD COLUMN " + c).run(); } catch (_) {}
@@ -80,12 +80,13 @@ async function ensureSchema(env) {
   const stmts = [
     "CREATE UNIQUE INDEX IF NOT EXISTS codes_user ON codes(username)",
     "CREATE INDEX IF NOT EXISTS codes_device ON codes(device)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS codes_phone ON codes(phone)",
     "CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL, delta INTEGER NOT NULL, kind TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ledger_code ON ledger(code, created_at)",
     "CREATE TABLE IF NOT EXISTS spins (id TEXT PRIMARY KEY, code TEXT NOT NULL, prize INTEGER NOT NULL, link TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, claimed INTEGER NOT NULL DEFAULT 0)",
   ];
   for (const q of stmts) await env.DB.prepare(q).run();
-  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '2') ON CONFLICT(k) DO UPDATE SET v = '2'").run();
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '3') ON CONFLICT(k) DO UPDATE SET v = '3'").run();
   schemaOk = true;
 }
 
@@ -153,6 +154,7 @@ function accountState(c, s) {
     costs: { omni: +s.cost_omni, veo: +s.cost_veo, image: +s.cost_image },
     contact: { telegram: s.telegram, whatsapp: s.whatsapp },
     username: c.username || "",
+    phone: c.phone || "",
     spent_total: c.spent_total || 0,
     earned_total: c.earned_total || 0,
     total_used: c.total_used || 0,
@@ -263,6 +265,14 @@ async function activate(req, env) {
 
 const USER_RE = /^[a-z0-9_.]{3,20}$/;
 
+/** Normalkan no telefon: digit sahaja, 01x -> 601x, 1x -> 601x. Pulang "" kalau tidak sah. */
+function normPhone(v) {
+  let d = String(v || "").replace(/\D/g, "");
+  if (d.startsWith("0")) d = "6" + d;
+  else if (d.startsWith("1") && d.length <= 10) d = "60" + d;
+  return d.length >= 10 && d.length <= 15 ? d : "";
+}
+
 async function signup(req, env) {
   const b = await req.json().catch(() => ({}));
   const u = String(b.username || "").trim().toLowerCase();
@@ -270,19 +280,23 @@ async function signup(req, env) {
   const dev = String(b.device || "").trim();
   if (!USER_RE.test(u)) return err(400, "Nama pengguna 3–20 aksara (huruf kecil, nombor, _ atau .)");
   if (pw.length < 6) return err(400, "Kata laluan sekurang-kurangnya 6 aksara");
+  const phone = normPhone(b.phone);
+  if (!phone) return err(400, "Masukkan no telefon yang sah (cth 0123456789)");
   if (!dev) return err(400, "Peranti tidak dikenali");
   const owned = await env.DB.prepare("SELECT username FROM codes WHERE device = ? AND username IS NOT NULL LIMIT 1").bind(dev).first();
   if (owned) return err(409, `Telefon ini sudah ada akaun (${owned.username}). Sila log masuk.`);
   const exists = await env.DB.prepare("SELECT 1 FROM codes WHERE username = ?").bind(u).first();
   if (exists) return err(409, "Nama pengguna sudah diambil");
+  const phoneUsed = await env.DB.prepare("SELECT 1 FROM codes WHERE phone = ?").bind(phone).first();
+  if (phoneUsed) return err(409, "No telefon ini sudah didaftarkan. Sila log masuk.");
   const s = await settings(env);
   const coins = Math.max(parseInt(s.signup_coins) || 0, 0);
   const code = "U-" + newCode().slice(3);
   const token = rand(24);
   const now = Date.now();
   await env.DB.prepare(
-    "INSERT INTO codes(code, kind, coins, created_at, activated_at, device, token, username, pw_hash, last_seen) VALUES(?, 'coins', ?, ?, ?, ?, ?, ?, ?, ?)"
-  ).bind(code, coins, now, now, dev, token, u, await hashUserPw(pw), now).run();
+    "INSERT INTO codes(code, kind, coins, created_at, activated_at, device, token, username, pw_hash, last_seen, phone) VALUES(?, 'coins', ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(code, coins, now, now, dev, token, u, await hashUserPw(pw), now, phone).run();
   if (coins > 0) await ledger(env, code, coins, "bonus", "Bonus akaun baru");
   const c = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(code).first();
   return json({ ...accountState(c, s), token });
@@ -293,11 +307,12 @@ async function login(req, env) {
   const u = String(b.username || "").trim().toLowerCase();
   const pw = String(b.password || "");
   const dev = String(b.device || "").trim();
-  if (!u || !pw || !dev) return err(400, "Masukkan nama pengguna dan kata laluan");
-  const c = await env.DB.prepare("SELECT * FROM codes WHERE username = ?").bind(u).first();
+  if (!u || !pw || !dev) return err(400, "Masukkan nama pengguna / no telefon dan kata laluan");
+  const ph = normPhone(u);
+  const c = await env.DB.prepare("SELECT * FROM codes WHERE username = ?1 OR (?2 != '' AND phone = ?2)").bind(u, ph).first();
   if (!c || !(await checkUserPw(pw, c.pw_hash))) {
     await new Promise((r) => setTimeout(r, 800));
-    return err(401, "Nama pengguna atau kata laluan salah");
+    return err(401, "Nama pengguna / no telefon atau kata laluan salah");
   }
   if (c.status !== "active") return err(403, "Akaun ini telah dinyahaktifkan. Hubungi admin.");
   if (c.device && c.device !== dev) return err(409, "Akaun ini terikat pada telefon lain. Hubungi admin untuk tukar telefon.");
@@ -381,6 +396,18 @@ async function claim(req, env, c) {
   }
   const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
   return json({ ok: true, credited: ok ? sp.prize : 0, message: fail, account: accountState(fresh, s), earn: earnState(fresh, s) });
+}
+
+async function setPhone(req, env, c) {
+  const b = await req.json().catch(() => ({}));
+  const phone = normPhone(b.phone);
+  if (!phone) return err(400, "Masukkan no telefon yang sah (cth 0123456789)");
+  const used = await env.DB.prepare("SELECT code FROM codes WHERE phone = ?").bind(phone).first();
+  if (used && used.code !== c.code) return err(409, "No telefon ini sudah digunakan akaun lain");
+  await env.DB.prepare("UPDATE codes SET phone = ? WHERE code = ?").bind(phone, c.code).run();
+  const s = await settings(env);
+  const fresh = await env.DB.prepare("SELECT * FROM codes WHERE code = ?").bind(c.code).first();
+  return json({ ...accountState(fresh, s) });
 }
 
 /** Tebus kupon (kod admin yang belum diguna) ke dalam akaun yang sedang log masuk. */
@@ -617,7 +644,8 @@ async function admin(req, env, url, parts) {
     if (!code && req.method === "GET") {
       const qs = (url.searchParams.get("q") || "").trim();
       const { results } = qs
-        ? await env.DB.prepare("SELECT * FROM codes WHERE code LIKE ?1 OR username LIKE ?1 OR note LIKE ?1 ORDER BY created_at DESC LIMIT 500").bind("%" + qs + "%").all()
+        ? await env.DB.prepare("SELECT * FROM codes WHERE code LIKE ?1 OR username LIKE ?1 OR note LIKE ?1 OR phone LIKE ?2 ORDER BY created_at DESC LIMIT 500")
+            .bind("%" + qs + "%", "%" + (qs.replace(/\D/g, "").replace(/^0/, "") || qs) + "%").all()
         : await env.DB.prepare("SELECT * FROM codes ORDER BY created_at DESC LIMIT 500").all();
       return json({ ok: true, codes: results.map((c) => ({ ...accountState(c, s), note: c.note, status: c.status, device: c.device ? "terikat" : "", activated_at: c.activated_at, total_used: c.total_used, days: c.days, created_at: c.created_at, last_seen: c.last_seen || 0 })) });
     }
@@ -704,6 +732,7 @@ export default {
       }
       if (parts[1] === "history") return await history(env, c);
       if (parts[1] === "redeem" && req.method === "POST") return await redeem(req, env, c);
+      if (parts[1] === "phone" && req.method === "POST") return await setPhone(req, env, c);
       if (parts[1] === "earn" && !parts[2]) return json(earnState(c, await settings(env)));
       if (parts[1] === "earn" && parts[2] === "spin" && req.method === "POST") return await spin(env, c);
       if (parts[1] === "earn" && parts[2] === "claim" && req.method === "POST") return await claim(req, env, c);
