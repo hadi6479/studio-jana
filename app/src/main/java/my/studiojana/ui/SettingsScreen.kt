@@ -49,6 +49,8 @@ fun SettingsScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var kzKey by remember { mutableStateOf(Prefs.kzApiKey) }
+    var nxKey by remember { mutableStateOf(Prefs.nxApiKey) }
+    var nxChecking by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf(Prefs.kzEmail) }
     var pw by remember { mutableStateOf(Prefs.kzPassword) }
     var gemKey by remember { mutableStateOf(Prefs.geminiKey) }
@@ -67,6 +69,13 @@ fun SettingsScreen() {
     var testing by remember { mutableStateOf(false) }
 
     fun save() {
+        val hadNx = Prefs.nxApiKey.isNotBlank()
+        Prefs.nxApiKey = nxKey
+        // Key Nexabot baru diisi: jadikan Nexabot penyedia utama video & gambar
+        if (!hadNx && nxKey.isNotBlank()) {
+            Prefs.videoProvider = "nexabot"
+            Prefs.imageProvider = "nexabot"
+        }
         Prefs.kzApiKey = kzKey
         if (email.trim() != Prefs.kzEmail || pw.trim() != Prefs.kzPassword) Prefs.kzToken = ""
         Prefs.kzEmail = email
@@ -90,6 +99,35 @@ fun SettingsScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        SectionTitle("Nexabot (video Omni 1.2 / Veo 3.1 & gambar Nano Banana Pro)")
+        Text(
+            "Ambil API key di nexabot.id/api-keys. Omni 0.3 kredit/video · Veo 0.05 · gambar 0.5 (1 kredit = Rp1,000).",
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            nxKey, { nxKey = it }, Modifier.fillMaxWidth(),
+            label = { Text("API key Nexabot (nxb_…)") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation()
+        )
+        OutlinedButton(enabled = !nxChecking && nxKey.isNotBlank(), onClick = {
+            save()
+            nxChecking = true
+            scope.launch {
+                val msg = try {
+                    val c = withContext(Dispatchers.IO) { my.studiojana.net.NexaApi.credit() }
+                    "Nexabot berfungsi ✅ Baki: $c kredit"
+                } catch (e: Exception) {
+                    e.message ?: "Gagal"
+                }
+                nxChecking = false
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+            }
+        }) {
+            if (nxChecking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text("Semak baki kredit")
+        }
+
+        HorizontalDivider()
         SectionTitle("KZMart (video Omni 1.2)")
         Text(
             "Cukup isi API key dari Developer Package KZMart.",
@@ -252,7 +290,7 @@ fun SettingsScreen() {
                 }
             }) {
                 if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text("Uji API key")
+                else Text("Uji KZMart")
             }
         }
         Text(

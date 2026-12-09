@@ -164,10 +164,99 @@ class VideoVM(app: Application) : BaseGenVM(app) {
      */
     var mode by mutableStateOf("sfv")
     var resolution by mutableStateOf("720")
+
+    /** Penyedia: "nexabot" atau "kz". Model Nexabot: "omni" (default) atau "veo". */
+    var provider by mutableStateOf(Prefs.videoProvider)
+        private set
+    var nxModel by mutableStateOf(Prefs.nxVideoModel)
+        private set
+
+    fun selectProvider(p: String) {
+        provider = p
+        Prefs.videoProvider = p
+    }
+
+    fun selectModel(m: String) {
+        nxModel = m
+        Prefs.nxVideoModel = m
+    }
+
+    val isVeo: Boolean get() = provider == "nexabot" && nxModel == "veo"
     var category by mutableStateOf("")
 
     /** single = satu prompt untuk semua; random = setiap video ambil prompt rawak dari prompt tersimpan */
     var promptMode by mutableStateOf("single")
+
+    /** Prompt rawak AI: satu untuk setiap video (urutan: gambar 1 × bilangan, gambar 2 × bilangan, …). */
+    val randomPrompts = mutableStateListOf<String>()
+    var randomBusy by mutableStateOf(false)
+        private set
+    var randomProgress by mutableStateOf("")
+        private set
+    private var randomSig by mutableStateOf("")
+
+    private fun sig() = mode + "|" + count + "|" + inputs.joinToString(",")
+
+    /** Prompt rawak masih sepadan dengan gambar, mod & bilangan semasa. */
+    val randomReady: Boolean get() = randomPrompts.size == total && total > 0 && randomSig == sig()
+
+    /**
+     * Jana prompt berbeza untuk setiap gambar (dan setiap video) guna Gemini.
+     * Gaya digilir/rawak supaya setiap dialog lain-lain. Nota pengguna (harga/promo) dalam kotak prompt diikut.
+     */
+    fun makeRandomPrompts() {
+        if (inputs.isEmpty()) {
+            message = "Tambah gambar dulu"
+            return
+        }
+        viewModelScope.launch {
+            randomBusy = true
+            randomPrompts.clear()
+            val note = if (prompt.contains("she say:")) "" else prompt.trim()
+            val styles = listOf("hard", "problem", "santai", "cerita").shuffled()
+            val hooks = listOf(
+                "mula dengan soalan kepada penonton", "mula dengan masalah harian", "mula dengan reaksi teruja",
+                "mula dengan testimoni ringkas", "mula dengan sebut harga/promo", "mula dengan cabaran atau perbandingan",
+                "mula dengan cerita pendek", "mula dengan amaran stok terhad"
+            ).shuffled()
+            val jobs: List<List<File>> = if (mode == "sfv") {
+                inputs.flatMap { path -> List(count) { listOf(File(path)) } }
+            } else {
+                List(count) { inputs.take(3).map { File(it) } }
+            }
+            try {
+                jobs.forEachIndexed { i, files ->
+                    randomProgress = "${i + 1}/${jobs.size}"
+                    val idea = listOfNotNull(
+                        note.takeIf { it.isNotBlank() },
+                        "Buat variasi berbeza: ${hooks[i % hooks.size]}."
+                    ).joinToString(" ")
+                    val out = withContext(Dispatchers.IO) {
+                        try {
+                            GeminiApi.autoPrompt(files, true, idea, styles[i % styles.size])
+                        } catch (e: my.studiojana.net.ApiException) {
+                            if (e.code != 429) throw e
+                            kotlinx.coroutines.delay(20_000) // had kadar free tier, cuba sekali lagi
+                            GeminiApi.autoPrompt(files, true, idea, styles[i % styles.size])
+                        }
+                    }
+                    randomPrompts.add(out)
+                    if (i < jobs.size - 1) kotlinx.coroutines.delay(2_500)
+                }
+                randomSig = sig()
+                message = "${randomPrompts.size} prompt rawak siap. Semak, kemudian tekan Jana."
+            } catch (e: Exception) {
+                message = (e.message ?: "Gagal jana prompt") + " (${randomPrompts.size}/${jobs.size} siap)"
+            } finally {
+                randomBusy = false
+                randomProgress = ""
+            }
+        }
+    }
+
+    fun editRandomPrompt(i: Int, text: String) {
+        if (i in randomPrompts.indices) randomPrompts[i] = text
+    }
 
     init {
         prompt = Saved.draftVideoPrompt
@@ -184,8 +273,8 @@ class VideoVM(app: Application) : BaseGenVM(app) {
         get() = when {
             category.isBlank() -> "Pilih atau tambah kategori dulu"
             inputs.isEmpty() -> "Tambah sekurang-kurangnya 1 gambar"
-            promptMode == "random" && Saved.prompts.value.isEmpty() ->
-                "Belum ada prompt tersimpan untuk dirawak. Simpan beberapa prompt dulu"
+            promptMode == "random" && randomBusy -> "Tunggu, prompt rawak sedang dijana…"
+            promptMode == "random" && !randomReady -> "Tekan \"Jana ${total} prompt rawak\" dulu"
             promptMode == "single" && prompt.trim().length < 3 -> "Tulis prompt atau tekan Auto Prompt"
             else -> null
         }
@@ -200,13 +289,16 @@ class VideoVM(app: Application) : BaseGenVM(app) {
             message = it
             return
         }
-        val extra = mapOf("mode" to mode, "resolution" to resolution, "category" to category)
+        val extra = mapOf(
+            "mode" to mode, "resolution" to resolution, "category" to category,
+            "provider" to provider, "model" to if (provider == "nexabot") nxModel else "omni"
+        )
         val groups = if (mode == "sfv") inputs.map { listOf(it) } else listOf(inputs.take(3))
         val n = if (promptMode == "random") {
-            // Kocok prompt tersimpan dan agihkan secara bergilir supaya setiap video dapat prompt berbeza
-            // (prompt hanya berulang bila video lebih banyak daripada prompt tersimpan).
-            val pool = Saved.prompts.value.shuffled()
-            submit(Kind.VIDEO, groups, count, extra + ("promptMode" to "random")) { i -> pool[i % pool.size] }
+            // Setiap video dapat prompt AI sendiri (ikut gambar masing-masing)
+            val list = randomPrompts.toList()
+            list.forEach { Saved.savePrompt(it) }
+            submit(Kind.VIDEO, groups, count, extra + ("promptMode" to "random")) { i -> list[i % list.size] }
         } else {
             Saved.savePrompt(prompt)
             submit(Kind.VIDEO, groups, count, extra)
@@ -219,6 +311,17 @@ class VideoVM(app: Application) : BaseGenVM(app) {
 class ImageVM(app: Application) : BaseGenVM(app) {
     override val forVideo = false
 
+    /** Penyedia gambar: "nexabot" (Nano Banana Pro) atau "gemini". */
+    var provider by mutableStateOf(Prefs.imageProvider)
+        private set
+
+    fun selectProvider(p: String) {
+        provider = p
+        Prefs.imageProvider = p
+        if (p == "gemini" && ratio !in listOf("1:1", "9:16", "16:9", "3:4", "4:3")) ratio = "9:16"
+        if (p == "nexabot" && ratio !in my.studiojana.net.NexaApi.IMAGE_ASPECTS) ratio = "9:16"
+    }
+
     init {
         ratio = "9:16"
         count = 4
@@ -226,7 +329,7 @@ class ImageVM(app: Application) : BaseGenVM(app) {
 
     fun generate() {
         if (!validate()) return
-        submit(Kind.IMAGE, listOf(inputs.toList()), count, emptyMap())
+        submit(Kind.IMAGE, listOf(inputs.toList()), count, mapOf("provider" to provider))
         message = "$count gambar sedang dijana di latar belakang. Lihat di Galeri."
     }
 }

@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -25,12 +29,12 @@ import my.studiojana.data.SharedInbox
 import java.util.Locale
 
 private fun rm(v: Double) = "RM" + String.format(Locale.US, "%.2f", v)
+private fun cr(v: Double) = String.format(Locale.US, "%.2f", v)
 
 @Composable
 fun VideoScreen(vm: VideoVM = viewModel()) {
     // Auto simpan draf prompt setiap kali berubah
     LaunchedEffect(vm.prompt) { Saved.draftVideoPrompt = vm.prompt }
-    val savedPrompts by Saved.prompts.collectAsStateWithLifecycle()
     val shared by SharedInbox.uris.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
         if (shared.isNotEmpty()) {
@@ -44,7 +48,10 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        HeroBanner("🎬", "Jana Video AI", "Omni 1.2 · gambar jadi video · berjalan di latar belakang")
+        HeroBanner(
+            "🎬", "Jana Video AI",
+            (if (vm.isVeo) "Veo 3.1" else "Omni 1.2") + " · gambar jadi video · berjalan di latar belakang"
+        )
 
         StepCard(1, "Kategori (wajib)") {
             CategoryPicker(vm.category) { vm.selectCategory(it) }
@@ -75,45 +82,55 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
                 "Cara prompt",
                 listOf(
                     "single" to "Satu prompt untuk semua",
-                    "random" to "Rawak dari tersimpan (${savedPrompts.size})"
+                    "random" to "🎲 Prompt rawak setiap gambar (AI)"
                 ),
                 vm.promptMode
             ) { vm.promptMode = it }
             if (vm.promptMode == "random") {
-                Text(
-                    "Setiap video guna prompt berbeza yang dipilih rawak dari ${savedPrompts.size} prompt " +
-                        "tersimpan. Tekan Auto Prompt beberapa kali dan \"Simpan prompt\" untuk tambah koleksi.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (savedPrompts.size in 1 until vm.total) {
-                    Text(
-                        "Nota: ${vm.total} video tapi cuma ${savedPrompts.size} prompt — ada yang akan berulang.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                RandomPromptsSection(vm)
+            } else {
+                ChoiceRow(
+                    "Gaya Auto Prompt",
+                    listOf(
+                        "hard" to "🔥 Hard sell",
+                        "problem" to "🎯 Hook + masalah/penyelesaian",
+                        "santai" to "😊 Santai",
+                        "cerita" to "📖 Cerita produk"
+                    ),
+                    vm.promptStyle
+                ) {
+                    vm.promptStyle = it
+                    Prefs.promptStyle = it
                 }
+                PromptBox(vm)
+                SavedPromptsBar(vm.prompt) { vm.prompt = it }
             }
-            ChoiceRow(
-                "Gaya Auto Prompt",
-                listOf(
-                    "hard" to "🔥 Hard sell",
-                    "problem" to "🎯 Hook + masalah/penyelesaian",
-                    "santai" to "😊 Santai",
-                    "cerita" to "📖 Cerita produk"
-                ),
-                vm.promptStyle
-            ) {
-                vm.promptStyle = it
-                Prefs.promptStyle = it
-            }
-            PromptBox(vm)
-            SavedPromptsBar(vm.prompt) { vm.prompt = it }
         }
 
         StepCard(4, "Tetapan") {
+            ChoiceRow(
+                "Penyedia",
+                listOf("nexabot" to "Nexabot", "kz" to "KZMart"),
+                vm.provider
+            ) { vm.selectProvider(it) }
+            if (vm.provider == "nexabot") {
+                ChoiceRow(
+                    "Model",
+                    listOf("omni" to "Omni 1.2 (default)", "veo" to "Veo 3.1"),
+                    vm.nxModel
+                ) { vm.selectModel(it) }
+                if (vm.isVeo) {
+                    Text(
+                        "Veo 3.1: video 8 saat dengan audio, maks 3 gambar rujukan, resolusi ditetapkan server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             ChoiceRow("Nisbah", listOf("9:16" to "9:16 TikTok/Reels", "16:9" to "16:9"), vm.ratio) { vm.ratio = it }
-            ChoiceRow("Resolusi", listOf("720" to "720p", "1080" to "1080p"), vm.resolution) { vm.resolution = it }
+            if (!vm.isVeo) {
+                ChoiceRow("Resolusi", listOf("720" to "720p", "1080" to "1080p"), vm.resolution) { vm.resolution = it }
+            }
             ChoiceRow(
                 if (vm.mode == "sfv") "Video setiap gambar" else "Bilangan video",
                 (1..4).map { "$it" to "$it" },
@@ -121,7 +138,13 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
             ) { vm.count = it.toInt() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoPill("${vm.total} video")
-                InfoPill("≈ ${rm(vm.total * 0.10)}")
+                InfoPill(
+                    when {
+                        vm.provider == "kz" -> "≈ ${rm(vm.total * 0.10)}"
+                        vm.isVeo -> "≈ ${cr(vm.total * 0.05)} kredit"
+                        else -> "≈ ${cr(vm.total * 0.3)} kredit"
+                    }
+                )
             }
         }
 
@@ -159,7 +182,11 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        HeroBanner("🖼️", "Jana Gambar AI", "Nano Banana · 1 hingga 4 gambar sekali jana")
+        HeroBanner(
+            "🖼️", "Jana Gambar AI",
+            (if (vm.provider == "nexabot") "Nano Banana Pro (Nexabot)" else "Nano Banana (Gemini)") +
+                " · 1 hingga 4 gambar sekali jana"
+        )
 
         StepCard(0, "Percuma: jana dalam Google Flow") {
             Text(
@@ -181,18 +208,30 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
 
         StepCard(3, "Tetapan") {
             ChoiceRow(
+                "Penyedia",
+                listOf("nexabot" to "Nexabot · Nano Banana Pro", "gemini" to "Gemini"),
+                vm.provider
+            ) { vm.selectProvider(it) }
+            ChoiceRow(
                 "Bilangan gambar",
                 (1..4).map { "$it" to "$it gambar" },
                 vm.count.toString()
             ) { vm.count = it.toInt() }
             ChoiceRow(
                 "Nisbah",
-                listOf("1:1" to "1:1", "9:16" to "9:16", "16:9" to "16:9", "3:4" to "3:4", "4:3" to "4:3"),
+                if (vm.provider == "nexabot") {
+                    listOf("9:16", "1:1", "16:9", "4:5", "5:4", "3:2", "2:3").map { it to it } + ("auto" to "Ikut gambar")
+                } else {
+                    listOf("1:1" to "1:1", "9:16" to "9:16", "16:9" to "16:9", "3:4" to "3:4", "4:3" to "4:3")
+                },
                 vm.ratio
             ) { vm.ratio = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoPill("${vm.count} gambar")
-                InfoPill("≈ ${rm(vm.count * 0.17)} (Gemini)")
+                InfoPill(
+                    if (vm.provider == "nexabot") "≈ ${cr(vm.count * 0.5)} kredit Nexabot"
+                    else "≈ ${rm(vm.count * 0.17)} (Gemini)"
+                )
             }
         }
 
@@ -203,7 +242,8 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             onClick = { vm.generate() }
         )
         Text(
-            "Jana gambar guna Gemini (Nano Banana) — perlukan Gemini API key dengan billing aktif.",
+            if (vm.provider == "nexabot") "Jana gambar guna Nexabot (Nano Banana Pro 2.1) — perlukan API key & kredit Nexabot."
+            else "Jana gambar guna Gemini (Nano Banana) — perlukan Gemini API key dengan billing aktif.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -239,4 +279,68 @@ private fun FlowHint() {
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
     OpenFlowButton()
+}
+
+/** Mod rawak: AI tulis prompt berbeza untuk setiap gambar / setiap video. */
+@Composable
+private fun RandomPromptsSection(vm: VideoVM) {
+    Text(
+        "AI akan tulis ${vm.total} prompt berbeza — satu untuk setiap video, ikut gambar masing-masing " +
+            "(gaya & pembukaan dirawak). Tulis nota di bawah kalau ada harga/promo untuk diselitkan.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = if (vm.prompt.contains("she say:")) "" else vm.prompt,
+        onValueChange = { vm.prompt = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text("Nota (pilihan): cth harga RM29, beli 2 percuma 1") },
+        maxLines = 3
+    )
+    androidx.compose.material3.Button(
+        onClick = { vm.makeRandomPrompts() },
+        enabled = !vm.randomBusy && vm.inputs.isNotEmpty()
+    ) {
+        if (vm.randomBusy) {
+            androidx.compose.material3.CircularProgressIndicator(
+                Modifier.size(18.dp), strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Menjana ${vm.randomProgress}…")
+        } else {
+            Text(if (vm.randomPrompts.isEmpty()) "🎲 Jana ${vm.total} prompt rawak" else "🎲 Jana semula ${vm.total} prompt")
+        }
+    }
+    if (vm.randomPrompts.isNotEmpty() && !vm.randomReady && !vm.randomBusy) {
+        Text(
+            "Gambar, mod atau bilangan sudah berubah — tekan Jana semula.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+    val perImage = if (vm.mode == "sfv") vm.count.coerceAtLeast(1) else Int.MAX_VALUE
+    vm.randomPrompts.forEachIndexed { i, p ->
+        val imgIdx = if (vm.mode == "sfv") i / perImage else 0
+        Row(verticalAlignment = androidx.compose.ui.Alignment.Top) {
+            vm.inputs.getOrNull(imgIdx)?.let { path ->
+                coil.compose.AsyncImage(
+                    model = java.io.File(path),
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.size(56.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = p,
+                onValueChange = { vm.editRandomPrompt(i, it) },
+                modifier = Modifier.weight(1f),
+                label = { Text("Video ${i + 1}") },
+                textStyle = MaterialTheme.typography.bodySmall,
+                maxLines = 4
+            )
+        }
+    }
 }

@@ -9,10 +9,11 @@ import my.studiojana.data.Library
 import my.studiojana.data.Status
 import my.studiojana.net.ApiException
 import my.studiojana.net.GeminiApi
+import my.studiojana.net.NexaApi
 import java.io.File
 import java.io.IOException
 
-/** Jana satu gambar dengan Gemini dan simpan terus dalam app. 4 gambar = 4 worker serentak. */
+/** Jana satu gambar dengan Gemini atau Nexabot (Nano Banana Pro) dan simpan terus dalam app. 4 gambar = 4 worker serentak. */
 class ImageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) { execute() }
@@ -31,11 +32,13 @@ class ImageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
 
         Library.update(id) { it.copy(status = Status.PROCESSING, progress = "Menjana gambar…", error = null) }
         return try {
-            val (bytes, mime) = GeminiApi.generateImage(
-                prompt = item.prompt,
-                images = item.inputs.map { File(it) }.filter { it.exists() },
-                ratio = item.options["ratio"] ?: "1:1",
-            )
+            val refs = item.inputs.map { File(it) }.filter { it.exists() }
+            val ratio = item.options["ratio"] ?: "1:1"
+            val (bytes, mime) = if (item.options["provider"] == "nexabot") {
+                NexaApi.generateImage(prompt = item.prompt, images = refs, aspect = ratio)
+            } else {
+                GeminiApi.generateImage(prompt = item.prompt, images = refs, ratio = ratio)
+            }
             if (Library.get(id) == null) return Result.success()
             val ext = if (mime.contains("png")) "png" else "jpg"
             val f = File(Library.mediaDir, "$id.$ext")

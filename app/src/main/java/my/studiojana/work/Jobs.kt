@@ -63,7 +63,7 @@ object Jobs {
         Library.remove(item.id)
         if (item.kind == Kind.IMAGE) WorkManager.getInstance(ctx).cancelUniqueWork(item.id)
         val job = item.jobId
-        if (item.isVideo && item.isActive && job != null) {
+        if (item.isVideo && item.isActive && job != null && item.options["provider"] != "nexabot") {
             CoroutineScope(Dispatchers.IO).launch { KzApi.cancel(job) }
         }
     }

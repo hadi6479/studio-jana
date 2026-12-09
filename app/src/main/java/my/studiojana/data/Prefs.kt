@@ -107,4 +107,24 @@ object Prefs {
     var imageModel: String
         get() = get("imageModel", "gemini-2.5-flash-image")
         set(v) = set("imageModel", v)
+
+    /** API key Nexabot (nxb_…). */
+    var nxApiKey: String
+        get() = get("nxApiKey")
+        set(v) = set("nxApiKey", v)
+
+    /** Penyedia video: "nexabot" atau "kz". Default Nexabot kalau key Nexabot sudah diisi. */
+    var videoProvider: String
+        get() = get("videoProvider").ifBlank { if (nxApiKey.isNotBlank() || kzApiKey.isBlank()) "nexabot" else "kz" }
+        set(v) = set("videoProvider", v)
+
+    /** Model video Nexabot: "omni" (default) atau "veo". */
+    var nxVideoModel: String
+        get() = get("nxVideoModel", "omni")
+        set(v) = set("nxVideoModel", v)
+
+    /** Penyedia gambar: "nexabot" atau "gemini". */
+    var imageProvider: String
+        get() = get("imageProvider").ifBlank { if (nxApiKey.isNotBlank() || geminiKey.isBlank()) "nexabot" else "gemini" }
+        set(v) = set("imageProvider", v)
 }
