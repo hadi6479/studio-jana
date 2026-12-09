@@ -7,32 +7,48 @@ import android.content.SharedPreferences
 object Prefs {
     private lateinit var sp: SharedPreferences
 
+    /** Nilai sensitif — disimpan bersulit dalam Vault (Android Keystore), bukan teks biasa. */
+    private val SECRETS = listOf("kzApiKey", "kzEmail", "kzPassword", "kzToken", "geminiKey", "nxApiKey")
+
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        Vault.init(ctx)
+        // pindahkan key lama (teks biasa) ke Vault, kemudian buang
+        val e = sp.edit()
+        SECRETS.forEach { k ->
+            sp.getString(k, null)?.let { v ->
+                if (v.isNotBlank() && !Vault.has(k)) Vault.put(k, v)
+                e.remove(k)
+            }
+        }
+        e.apply()
     }
+
+    private fun secret(k: String) = Vault.get(k)
+    private fun setSecret(k: String, v: String) = Vault.put(k, v)
 
     private fun get(k: String, def: String = ""): String = sp.getString(k, def) ?: def
     private fun set(k: String, v: String) = sp.edit().putString(k, v.trim()).apply()
 
     var kzApiKey: String
-        get() = get("kzApiKey")
-        set(v) = set("kzApiKey", v)
+        get() = secret("kzApiKey")
+        set(v) = setSecret("kzApiKey", v)
 
     var kzEmail: String
-        get() = get("kzEmail")
-        set(v) = set("kzEmail", v)
+        get() = secret("kzEmail")
+        set(v) = setSecret("kzEmail", v)
 
     var kzPassword: String
-        get() = get("kzPassword")
-        set(v) = set("kzPassword", v)
+        get() = secret("kzPassword")
+        set(v) = setSecret("kzPassword", v)
 
     var kzToken: String
-        get() = get("kzToken")
-        set(v) = set("kzToken", v)
+        get() = secret("kzToken")
+        set(v) = setSecret("kzToken", v)
 
     var geminiKey: String
-        get() = get("geminiKey")
-        set(v) = set("geminiKey", v)
+        get() = secret("geminiKey")
+        set(v) = setSecret("geminiKey", v)
 
     /** Model untuk Auto Prompt (free tier Gemini). */
     var promptModel: String
@@ -110,8 +126,8 @@ object Prefs {
 
     /** API key Nexabot (nxb_…). */
     var nxApiKey: String
-        get() = get("nxApiKey")
-        set(v) = set("nxApiKey", v)
+        get() = secret("nxApiKey")
+        set(v) = setSecret("nxApiKey", v)
 
     /** Penyedia video: "nexabot" atau "kz". Default Nexabot kalau key Nexabot sudah diisi. */
     var videoProvider: String

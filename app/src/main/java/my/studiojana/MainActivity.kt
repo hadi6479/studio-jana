@@ -32,6 +32,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -88,6 +92,10 @@ fun MainScreen() {
         if (Build.VERSION.SDK_INT >= 33) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    // Sesi admin tamat bila keluar dari Tetapan
+    LaunchedEffect(tab) { if (tab != 3) my.studiojana.data.Admin.lock() }
+    PermissionGate()
+
     val titles = listOf("Jana Video", "Jana Gambar", "Galeri", "Tetapan", "Produk Hot")
     Scaffold(
         topBar = {
@@ -134,4 +142,80 @@ fun MainScreen() {
             }
         }
     }
+}
+
+
+/**
+ * Popup wajib semasa masuk app: Accessibility (Produk Hot & Draf TikTok) dan notifikasi
+ * mesti dihidupkan. Tidak boleh ditutup selagi belum diaktifkan.
+ */
+@Composable
+fun PermissionGate() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun notifOk() = Build.VERSION.SDK_INT < 33 ||
+        androidx.core.content.ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    var acc by remember { mutableStateOf(my.studiojana.ui.isServiceEnabled(ctx)) }
+    var notif by remember { mutableStateOf(notifOk()) }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                acc = my.studiojana.ui.isServiceEnabled(ctx)
+                notif = notifOk()
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notif = notifOk() }
+    if (acc && notif) return
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false, dismissOnClickOutside = false
+        ),
+        title = { Text("Aktifkan kebenaran dulu") },
+        text = {
+            androidx.compose.foundation.layout.Column(
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Studio Jana perlukan kebenaran ini sebelum boleh digunakan:")
+                Text((if (notif) "✅" else "⬜") + " Notifikasi — status video siap")
+                Text((if (acc) "✅" else "⬜") + " Accessibility \"Studio Jana · Produk Hot\" — Produk Hot & Draf TikTok auto")
+                if (!acc) {
+                    Text(
+                        "Cara: Buka Tetapan Accessibility › Downloaded apps › Studio Jana · Produk Hot › hidupkan.\n" +
+                            "Kalau suis kelabu: Tetapan App › ⋮ › Allow restricted settings, kemudian cuba lagi.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.Button(onClick = {
+                if (!notif && Build.VERSION.SDK_INT >= 33) {
+                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    ctx.startActivity(
+                        Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }) { Text(if (!notif) "Benarkan notifikasi" else "Buka Tetapan Accessibility") }
+        },
+        dismissButton = {
+            if (!acc) {
+                androidx.compose.material3.TextButton(onClick = {
+                    ctx.startActivity(
+                        Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + ctx.packageName)
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }) { Text("Tetapan App") }
+            }
+        }
+    )
 }

@@ -253,7 +253,7 @@ private fun ProductCard(p: HotProduct) {
 
 private fun fmt(t: Long) = SimpleDateFormat("d MMM, h:mm a", Locale("ms", "MY")).format(Date(t))
 
-private fun isServiceEnabled(ctx: Context): Boolean {
+fun isServiceEnabled(ctx: Context): Boolean {
     if (RankingService.instance != null) return true
     val want = ComponentName(ctx, RankingService::class.java).flattenToString()
     val list = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
