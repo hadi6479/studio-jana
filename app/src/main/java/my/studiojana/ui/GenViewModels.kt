@@ -90,6 +90,21 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Semak langganan sebelum jana: pakej tamat / koin habis -> popup langgan. */
+    protected fun accountOk(): Boolean {
+        val a = my.studiojana.net.ServerApi.account.value ?: return true
+        if (a.active) return true
+        my.studiojana.net.ServerApi.blocked.value = my.studiojana.net.Blocked(
+            when (a.reason) {
+                "expired" -> "Pakej anda telah tamat. Sila langgan semula."
+                "no_coins" -> "Koin anda telah habis. Sila tambah koin."
+                else -> "Kod anda tidak aktif. Hubungi admin."
+            },
+            a.telegram, a.whatsapp
+        )
+        return false
+    }
+
     protected fun validate(): Boolean {
         if (inputs.isEmpty()) {
             message = "Pilih sekurang-kurangnya 1 gambar rujukan"
@@ -289,6 +304,7 @@ class VideoVM(app: Application) : BaseGenVM(app) {
             message = it
             return
         }
+        if (!accountOk()) return
         val extra = mapOf(
             "mode" to mode, "resolution" to resolution, "category" to category,
             "provider" to provider, "model" to if (provider == "nexabot") nxModel else "omni"
@@ -329,6 +345,8 @@ class ImageVM(app: Application) : BaseGenVM(app) {
 
     fun generate() {
         if (!validate()) return
+        if (!accountOk()) return
+        }
         submit(Kind.IMAGE, listOf(inputs.toList()), count, mapOf("provider" to provider))
         message = "$count gambar sedang dijana di latar belakang. Lihat di Galeri."
     }

@@ -17,6 +17,7 @@ class App : Application(), ImageLoaderFactory {
         Library.init(this)
         Saved.init(this)
         HotStore.init(this)
+        my.studiojana.net.ServerApi.init(this)
         Notif.createChannels(this)
     }
 

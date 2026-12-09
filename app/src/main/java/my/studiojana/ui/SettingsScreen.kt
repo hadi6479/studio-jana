@@ -45,10 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import my.studiojana.data.Prefs
-import my.studiojana.net.KzApi
-
-private fun keyState(v: String, @Suppress("UNUSED_PARAMETER") rev: Int): String =
-    if (v.isBlank()) "Belum diisi" else "🔒 Tersimpan (…${v.takeLast(4)}) — biar kosong untuk kekalkan"
 
 /** Klik tanpa kesan riak (supaya butang tersembunyi tidak kelihatan). */
 private fun Modifier.androidx_clickableNoRipple(onClick: () -> Unit): Modifier = this.then(
@@ -59,20 +55,10 @@ private fun Modifier.androidx_clickableNoRipple(onClick: () -> Unit): Modifier =
 fun SettingsScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val admin by my.studiojana.data.Admin.unlocked.collectAsState()
+    val admin by my.studiojana.net.ServerApi.adminUnlocked.collectAsState()
     var showLogin by remember { mutableStateOf(false) }
     var taps by remember { mutableStateOf(0) }
     var lastTap by remember { mutableStateOf(0L) }
-    var rev by remember { mutableStateOf(0) } // paksa papar semula status key selepas simpan
-    // Kotak key bermula kosong — key yang tersimpan TIDAK dipaparkan (hanya 4 aksara akhir)
-    var kzKey by remember { mutableStateOf("") }
-    var nxKey by remember { mutableStateOf("") }
-    var nxChecking by remember { mutableStateOf(false) }
-    var email by remember { mutableStateOf("") }
-    var pw by remember { mutableStateOf("") }
-    var gemKey by remember { mutableStateOf("") }
-    var promptModel by remember { mutableStateOf(Prefs.promptModel) }
-    var imageModel by remember { mutableStateOf(Prefs.imageModel) }
     var template by remember { mutableStateOf(Prefs.videoTemplate) }
     var wmCrop by remember { mutableStateOf(Prefs.watermarkCrop) }
     var wmMode by remember { mutableStateOf(Prefs.wmMode) }
@@ -83,32 +69,8 @@ fun SettingsScreen() {
     var stSize by remember { mutableStateOf(Prefs.stickerSize) }
     var offX by remember { mutableStateOf(Prefs.stickerOffX) }
     var offY by remember { mutableStateOf(Prefs.stickerOffY) }
-    var testing by remember { mutableStateOf(false) }
-
-    fun saveAdmin() {
-        if (!my.studiojana.data.Admin.unlocked.value) return
-        if (nxKey.isNotBlank()) {
-            val hadNx = Prefs.nxApiKey.isNotBlank()
-            Prefs.nxApiKey = nxKey
-            // Key Nexabot baru diisi: jadikan Nexabot penyedia utama video & gambar
-            if (!hadNx) {
-                Prefs.videoProvider = "nexabot"
-                Prefs.imageProvider = "nexabot"
-            }
-        }
-        if (kzKey.isNotBlank()) Prefs.kzApiKey = kzKey
-        if (email.isNotBlank() || pw.isNotBlank()) Prefs.kzToken = ""
-        if (email.isNotBlank()) Prefs.kzEmail = email
-        if (pw.isNotBlank()) Prefs.kzPassword = pw
-        if (gemKey.isNotBlank()) Prefs.geminiKey = gemKey
-        nxKey = ""; kzKey = ""; email = ""; pw = ""; gemKey = ""
-        rev++
-        Prefs.promptModel = promptModel.ifBlank { Prefs.DEFAULT_PROMPT_MODEL }
-        Prefs.imageModel = imageModel.ifBlank { "gemini-2.5-flash-image" }
-    }
 
     fun save() {
-        saveAdmin()
         Prefs.videoTemplate = template
         Prefs.watermarkCrop = wmCrop
         Prefs.wmMode = wmMode
@@ -125,99 +87,8 @@ fun SettingsScreen() {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (admin) {
-            AdminHeader(onLock = { saveAdmin(); my.studiojana.data.Admin.lock() }, onChanged = { rev++ })
-            SectionTitle("Nexabot (video Omni 1.2 / Veo 3.1 & gambar Nano Banana Pro)")
-            Text(
-                "Ambil API key di nexabot.id/api-keys. Omni 0.3 kredit/video · Veo 0.05 · gambar 0.5 (1 kredit = Rp1,000).",
-                style = MaterialTheme.typography.bodySmall
-            )
-            OutlinedTextField(
-                nxKey, { nxKey = it }, Modifier.fillMaxWidth(),
-                label = { Text("API key Nexabot baru (nxb_…)") },
-                supportingText = { Text(keyState(Prefs.nxApiKey, rev)) }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation()
-            )
-            OutlinedButton(enabled = !nxChecking && (nxKey.isNotBlank() || Prefs.nxApiKey.isNotBlank()), onClick = {
-                save()
-                nxChecking = true
-                scope.launch {
-                    val msg = try {
-                        val c = withContext(Dispatchers.IO) { my.studiojana.net.NexaApi.credit() }
-                        "Nexabot berfungsi ✅ Baki: $c kredit"
-                    } catch (e: Exception) {
-                        e.message ?: "Gagal"
-                    }
-                    nxChecking = false
-                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                }
-            }) {
-                if (nxChecking) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text("Semak baki kredit")
-            }
+        if (admin) AdminPanel()
 
-            HorizontalDivider()
-            SectionTitle("KZMart (video Omni 1.2)")
-            Text(
-                "Cukup isi API key dari Developer Package KZMart.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            OutlinedTextField(
-                kzKey, { kzKey = it }, Modifier.fillMaxWidth(), label = { Text("API key KZMart baru (kzm_live_…)") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                supportingText = { Text(keyState(Prefs.kzApiKey, rev)) }
-            )
-            OutlinedTextField(
-                email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Email KZMart (tidak wajib)") },
-                singleLine = true, supportingText = { Text(keyState(Prefs.kzEmail, rev)) }
-            )
-            OutlinedTextField(
-                pw, { pw = it }, Modifier.fillMaxWidth(),
-                label = { Text("Kata laluan (tidak wajib)") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation()
-            )
-
-            HorizontalDivider()
-            SectionTitle("Gemini (Auto Prompt & gambar)")
-            Text(
-                "Ambil key percuma di aistudio.google.com. Auto Prompt guna free tier. Jana gambar perlukan billing aktif.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            OutlinedTextField(
-                gemKey, { gemKey = it }, Modifier.fillMaxWidth(),
-                label = { Text("Gemini API key baru") }, singleLine = true,
-                supportingText = { Text(keyState(Prefs.geminiKey, rev)) },
-                visualTransformation = PasswordVisualTransformation()
-            )
-            OutlinedTextField(promptModel, { promptModel = it }, Modifier.fillMaxWidth(), label = { Text("Model Auto Prompt") }, singleLine = true)
-            OutlinedTextField(imageModel, { imageModel = it }, Modifier.fillMaxWidth(), label = { Text("Model gambar") }, singleLine = true)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = {
-                    saveAdmin()
-                    Toast.makeText(ctx, "Tetapan admin disimpan 🔒", Toast.LENGTH_SHORT).show()
-                }) { Text("Simpan tetapan admin") }
-                Spacer(Modifier.width(12.dp))
-                OutlinedButton(enabled = !testing, onClick = {
-                    saveAdmin()
-                    testing = true
-                    scope.launch {
-                        val msg = try {
-                            val n = withContext(Dispatchers.IO) { KzApi.test() }
-                            "API key KZMart berfungsi ✅ ($n job dalam akaun)"
-                        } catch (e: Exception) {
-                            e.message ?: "Gagal"
-                        }
-                        testing = false
-                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                    }
-                }) {
-                    if (testing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Text("Uji KZMart")
-                }
-            }
-        }
-
-        HorizontalDivider()
         SectionTitle("Proses video selepas siap")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Besarkan ke 1080p (720p jadi 1080p)", Modifier.weight(1f))

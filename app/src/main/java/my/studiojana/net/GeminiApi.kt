@@ -11,22 +11,20 @@ import java.io.File
 
 /** Gemini API: Auto Prompt (free tier) dan jana gambar (Nano Banana). */
 object GeminiApi {
-    private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
     private val JSON = "application/json".toMediaType()
 
-    private fun call(model: String, body: JSONObject): JSONObject {
-        val key = Prefs.geminiKey
-        if (key.isBlank()) throw ApiException(0, "Isi Gemini API key dalam Tetapan")
-        val req = Request.Builder()
-            .url("$BASE$model:generateContent")
-            .header("x-goog-api-key", key)
-            .post(body.toString().toRequestBody(JSON))
-            .build()
-        KzApi.http.newCall(req).execute().use { r ->
+    /** Melalui server Studio Jana — key Gemini hanya di server. */
+    private fun call(@Suppress("UNUSED_PARAMETER") model: String, body: JSONObject): JSONObject {
+        val req = with(ServerApi) {
+            Request.Builder().url(ServerApi.BASE + "/v1/gemini").user()
+        }.post(body.toString().toRequestBody(JSON)).build()
+        ServerApi.http.newCall(req).execute().use { r ->
             val s = r.body?.string().orEmpty()
             if (!r.isSuccessful) {
+                val o = try { JSONObject(s) } catch (e: Exception) { JSONObject() }
+                if (o.has("ok")) ServerApi.check(r, o) // ralat dari server (aktivasi/pakej)
                 val msg = try {
-                    JSONObject(s).getJSONObject("error").getString("message")
+                    o.getJSONObject("error").getString("message")
                 } catch (e: Exception) {
                     s.take(200)
                 }

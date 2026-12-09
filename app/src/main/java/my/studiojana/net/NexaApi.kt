@@ -1,11 +1,7 @@
 package my.studiojana.net
 
 import android.util.Base64
-import my.studiojana.data.Prefs
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,55 +20,12 @@ import java.util.concurrent.TimeUnit
  */
 object NexaApi {
     const val BASE = "https://nexabot.id"
-    private val JSON = "application/json".toMediaType()
 
-    private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(300, TimeUnit.SECONDS) // jana gambar segerak sehingga ~60s
-        .writeTimeout(180, TimeUnit.SECONDS)
-        .build()
+    private val http get() = ServerApi.http
 
-    private fun key(): String =
-        Prefs.nxApiKey.ifBlank { throw ApiException(0, "Isi API key Nexabot dalam Tetapan") }
+    private fun post(path: String, body: JSONObject): JSONObject = ServerApi.postJson(path, body)
 
-    private fun errMsg(r: Response, body: String): String {
-        val e = try {
-            JSONObject(body).optString("error").takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        } ?: body.take(200).ifBlank { "HTTP ${r.code}" }
-        return when (r.code) {
-            401 -> "API key Nexabot tak sah"
-            402 -> "Kredit Nexabot tak cukup — top up dulu"
-            429 -> "Nexabot sibuk / had kadar: $e"
-            else -> "Nexabot: $e"
-        }
-    }
-
-    private fun call(req: Request): JSONObject {
-        http.newCall(req).execute().use { r ->
-            val body = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw ApiException(r.code, errMsg(r, body))
-            val o = try {
-                JSONObject(body)
-            } catch (e: Exception) {
-                throw ApiException(r.code, "Jawapan Nexabot tak dijangka: ${body.take(120)}")
-            }
-            if (!o.optBoolean("ok", true)) throw ApiException(r.code, "Nexabot: " + o.optString("error"))
-            return o
-        }
-    }
-
-    private fun post(path: String, body: JSONObject): JSONObject = call(
-        Request.Builder().url(BASE + path)
-            .header("x-api-key", key())
-            .post(body.toString().toRequestBody(JSON))
-            .build()
-    )
-
-    private fun get(path: String): JSONObject = call(
-        Request.Builder().url(BASE + path).header("x-api-key", key()).get().build()
-    )
+    private fun get(path: String): JSONObject = ServerApi.get(path)
 
     private fun dataUri(f: File): String {
         val mime = when (f.extension.lowercase()) {
@@ -101,7 +54,7 @@ object NexaApi {
                 .put("prompt", prompt.take(1500))
                 .put("ratio", ratioNum(ratio))
             if (files.isNotEmpty()) b.put("media", media(files, 3))
-            post("/api/v1/veo", b)
+            post("/v1/video?model=veo", b)
         } else {
             val nxMode = when {
                 files.isEmpty() -> "t2v"
@@ -115,13 +68,14 @@ object NexaApi {
                 .put("ratio", ratioNum(ratio))
                 .put("resolution", if (resolution == "1080") 1080 else 720)
             if (files.isNotEmpty()) b.put("media", media(files, if (nxMode == "sfv") 1 else 5))
-            post("/api/v1/api", b)
+            post("/v1/video?model=omni", b)
         }
-        return o.optString("job_id").ifBlank { throw ApiException(0, "Nexabot tak pulangkan job_id") }
+        o.optJSONObject("account")?.let { ServerApi.account.value = Account.from(it) }
+        return o.optString("job_id").ifBlank { throw ApiException(0, "Server tak pulangkan job_id") }
     }
 
     private fun jobPath(model: String, id: String) =
-        if (model == "veo") "/api/v1/veo/jobs/$id" else "/api/v1/jobs/$id"
+        "/v1/video/" + (if (model == "veo") "veo" else "omni") + "/" + id
 
     /** Pulangkan objek job: status (queued|processing|done|failed), progress, error. */
     fun status(model: String, id: String): JSONObject {
@@ -130,10 +84,10 @@ object NexaApi {
     }
 
     fun download(model: String, id: String, dest: File) {
-        val req = Request.Builder().url(BASE + jobPath(model, id) + "/download")
-            .header("x-api-key", key()).get().build()
+        val req = with(ServerApi) { Request.Builder().url(ServerApi.BASE + jobPath(model, id) + "/download").user() }
+            .get().build()
         http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw ApiException(r.code, errMsg(r, r.body?.string().orEmpty()))
+            if (!r.isSuccessful) throw ApiException(r.code, "Muat turun gagal (HTTP ${r.code})")
             val type = r.header("Content-Type").orEmpty()
             if (type.contains("json")) {
                 // sesetengah server pulangkan URL dan bukan fail
@@ -149,9 +103,7 @@ object NexaApi {
 
     private fun fetch(url: String, dest: File) {
         val full = if (url.startsWith("http")) url else BASE + url
-        val b = Request.Builder().url(full)
-        if (full.startsWith(BASE)) b.header("x-api-key", key())
-        http.newCall(b.get().build()).execute().use { r ->
+        http.newCall(Request.Builder().url(full).get().build()).execute().use { r ->
             if (!r.isSuccessful) throw ApiException(r.code, "Muat turun gagal (HTTP ${r.code})")
             save(r, dest)
         }
@@ -179,7 +131,8 @@ object NexaApi {
         }
         val b = JSONObject().put("prompt", prompt.take(4000)).put("aspect", a)
         if (images.isNotEmpty()) b.put("images", media(images, 10))
-        val o = post("/api/v1/image", b)
+        val o = post("/v1/image", b)
+        ServerApi.refreshQuietly()
         val url = o.optJSONObject("image")?.optString("url").orEmpty()
         if (url.isBlank()) throw ApiException(0, "Nexabot tak pulangkan URL gambar")
         val req = Request.Builder().url(url).get().build()
@@ -190,6 +143,4 @@ object NexaApi {
         }
     }
 
-    /** Baki kredit. */
-    fun credit(): Double = get("/api/v1/api/credit").optDouble("credit", 0.0)
 }

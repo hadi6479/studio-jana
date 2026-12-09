@@ -93,8 +93,15 @@ fun MainScreen() {
     }
 
     // Sesi admin tamat bila keluar dari Tetapan
-    LaunchedEffect(tab) { if (tab != 3) my.studiojana.data.Admin.lock() }
+    LaunchedEffect(tab) { if (tab != 3) my.studiojana.net.ServerApi.adminLock() }
     PermissionGate()
+    val activated by my.studiojana.net.ServerApi.activated.collectAsStateWithLifecycle()
+    LaunchedEffect(activated) { if (activated) my.studiojana.net.ServerApi.refreshQuietly() }
+    if (!activated) {
+        my.studiojana.ui.ActivationScreen()
+        return
+    }
+    my.studiojana.ui.BlockedDialog()
 
     val titles = listOf("Jana Video", "Jana Gambar", "Galeri", "Tetapan", "Produk Hot")
     Scaffold(
@@ -102,6 +109,7 @@ fun MainScreen() {
             TopAppBar(
                 title = { Text(titles[tab]) },
                 actions = {
+                    my.studiojana.ui.AccountChip()
                     IconButton(onClick = { tab = 3 }) { Icon(Icons.Default.Settings, "Tetapan") }
                 }
             )

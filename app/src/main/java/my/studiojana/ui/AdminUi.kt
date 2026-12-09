@@ -1,173 +1,426 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package my.studiojana.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
-import my.studiojana.data.Admin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import my.studiojana.net.ServerApi
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/**
- * Login admin (dibuka dari butang tersembunyi dalam Tetapan).
- * Kali pertama: cipta kata laluan. Lupa kata laluan: reset — padam semua API key.
- */
+/** Login admin — kata laluan disemak oleh server (tidak disimpan dalam telefon). */
 @Composable
 fun AdminLoginDialog(onDismiss: () -> Unit) {
-    val ctx = LocalContext.current
-    val setup = !Admin.isSetUp
+    val scope = rememberCoroutineScope()
     var pw by remember { mutableStateOf("") }
-    var pw2 by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    var confirmReset by remember { mutableStateOf(false) }
-
-    if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text("Reset login admin?") },
-            text = {
-                Text(
-                    "Kata laluan admin DAN semua API key (Nexabot, KZMart, Gemini) akan dipadam dari telefon ini. " +
-                        "Selepas itu cipta kata laluan baru dan isi semula key."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    Admin.resetAll()
-                    confirmReset = false
-                    pw = ""; pw2 = ""; err = ""
-                    Toast.makeText(ctx, "Login admin & semua key telah dipadam", Toast.LENGTH_LONG).show()
-                    onDismiss()
-                }) { Text("Reset", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Batal") } }
-        )
-        return
-    }
-
+    var busy by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (setup) "Cipta kata laluan admin" else "Login admin") },
+        title = { Text("Login admin") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (setup) {
-                    Text(
-                        "Hanya admin boleh ubah API key & tetapan sensitif. Simpan kata laluan ini baik-baik.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
                 OutlinedTextField(
                     pw, { pw = it; err = "" }, Modifier.fillMaxWidth(),
-                    label = { Text("Kata laluan") }, singleLine = true,
+                    label = { Text("Kata laluan admin") }, singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                 )
-                if (setup) {
-                    OutlinedTextField(
-                        pw2, { pw2 = it; err = "" }, Modifier.fillMaxWidth(),
-                        label = { Text("Ulang kata laluan") }, singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                    )
-                }
                 if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                if (!setup) {
-                    TextButton(onClick = { confirmReset = true }) { Text("Lupa kata laluan? Reset login") }
-                }
+                Text(
+                    "Lupa kata laluan? Reset melalui GitHub: Actions › Deploy Server › Run workflow › tick \"Reset kata laluan admin\". " +
+                        "Kata laluan kembali kepada secret ADMIN_PASSWORD.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
-            Button(onClick = {
-                if (setup) {
-                    when {
-                        pw.length < 6 -> err = "Sekurang-kurangnya 6 aksara"
-                        pw != pw2 -> err = "Kata laluan tidak sama"
-                        else -> {
-                            Admin.setPassword(pw)
-                            onDismiss()
-                        }
-                    }
-                } else {
-                    val wait = Admin.lockSeconds()
-                    if (wait > 0) {
-                        err = "Terlalu banyak cubaan. Cuba lagi dalam $wait saat."
-                    } else if (Admin.login(pw)) {
+            Button(enabled = !busy && pw.isNotBlank(), onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { ServerApi.adminLogin(pw) }
                         onDismiss()
-                    } else {
-                        val w2 = Admin.lockSeconds()
-                        err = if (w2 > 0) "Salah. Dikunci $w2 saat." else "Kata laluan salah"
-                        pw = ""
+                    } catch (e: Exception) {
+                        err = e.message ?: "Gagal"
                     }
+                    busy = false
                 }
-            }) { Text(if (setup) "Cipta" else "Masuk") }
+            }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Masuk") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } }
     )
 }
 
-/** Kepala bahagian admin: tukar kata laluan & kunci. */
+private val dateFmt = SimpleDateFormat("d MMM yyyy", Locale("ms", "MY"))
+
+/** Panel admin: langganan & kod, tetapan server (API key, kos, hubungan), kata laluan. */
 @Composable
-fun AdminHeader(onLock: () -> Unit, onChanged: () -> Unit) {
+fun AdminPanel() {
     val ctx = LocalContext.current
-    var change by remember { mutableStateOf(false) }
-    var old by remember { mutableStateOf("") }
-    var new1 by remember { mutableStateOf("") }
-    var err by remember { mutableStateOf("") }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("🔐 Mod admin", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "API key disulitkan dalam Android Keystore telefon ini — tiada key dalam APK. " +
-                    "Tekan Kunci bila selesai.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onLock) { Text("🔒 Kunci") }
-                OutlinedButton(onClick = { change = !change }) { Text("Tukar kata laluan") }
-            }
-            if (change) {
-                OutlinedTextField(
-                    old, { old = it; err = "" }, Modifier.fillMaxWidth(), label = { Text("Kata laluan semasa") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation()
-                )
-                OutlinedTextField(
-                    new1, { new1 = it; err = "" }, Modifier.fillMaxWidth(), label = { Text("Kata laluan baru (min 6)") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation()
-                )
-                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error)
-                Button(onClick = {
-                    when {
-                        new1.length < 6 -> err = "Sekurang-kurangnya 6 aksara"
-                        !Admin.login(old) -> err = "Kata laluan semasa salah"
-                        else -> {
-                            Admin.setPassword(new1)
-                            change = false; old = ""; new1 = ""
-                            onChanged()
-                            Toast.makeText(ctx, "Kata laluan admin ditukar", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }) { Text("Simpan kata laluan") }
+    val scope = rememberCoroutineScope()
+    var section by remember { mutableStateOf("codes") }
+
+    fun run(block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                Toast.makeText(ctx, e.message ?: "Gagal", Toast.LENGTH_LONG).show()
             }
         }
     }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🔐 Panel admin", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Button(onClick = { ServerApi.adminLock() }) { Text("🔒 Kunci") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(section == "codes", { section = "codes" }, { Text("Langganan") })
+                FilterChip(section == "server", { section = "server" }, { Text("API & kos") })
+                FilterChip(section == "pw", { section = "pw" }, { Text("Kata laluan") })
+            }
+            HorizontalDivider()
+            when (section) {
+                "codes" -> CodesSection(::run)
+                "server" -> ServerSection(::run)
+                else -> PasswordSection(::run)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodesSection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var kind by remember { mutableStateOf("coins") }
+    var coins by remember { mutableStateOf("30") }
+    var days by remember { mutableStateOf("30") }
+    var daily by remember { mutableStateOf("0") }
+    var note by remember { mutableStateOf("") }
+    var count by remember { mutableStateOf("1") }
+    var made by remember { mutableStateOf(listOf<String>()) }
+    var codes by remember { mutableStateOf(listOf<JSONObject>()) }
+    var reload by remember { mutableStateOf(0) }
+    var edit by remember { mutableStateOf<Pair<String, String>?>(null) } // (kod, tindakan)
+
+    LaunchedEffect(reload) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/codes") }
+            val a = o.optJSONArray("codes")
+            codes = if (a == null) emptyList() else List(a.length()) { a.getJSONObject(it) }
+        }
+    }
+
+    fun copy(text: String) {
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("kod", text))
+        Toast.makeText(ctx, "Disalin", Toast.LENGTH_SHORT).show()
+    }
+
+    Text("Cipta kod baru", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(kind == "coins", { kind = "coins" }, { Text("🪙 Koin") })
+        FilterChip(kind == "unlimited", { kind = "unlimited" }, { Text("♾ Unlimited") })
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (kind == "coins") NumField("Koin", coins, Modifier.weight(1f)) { coins = it }
+        NumField(if (kind == "coins") "Tempoh hari (0=tiada)" else "Tempoh hari", days, Modifier.weight(1f)) { days = it }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NumField("Had sehari (0=tiada)", daily, Modifier.weight(1f)) { daily = it }
+        NumField("Bilangan kod", count, Modifier.weight(1f)) { count = it }
+    }
+    OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Nota (nama user / telefon)") }, singleLine = true)
+    Button(onClick = {
+        run {
+            val o = withContext(Dispatchers.IO) {
+                ServerApi.adminPost(
+                    "/codes", JSONObject().put("kind", kind).put("coins", coins.toIntOrNull() ?: 0)
+                        .put("days", days.toIntOrNull() ?: 0).put("daily_limit", daily.toIntOrNull() ?: 0)
+                        .put("note", note).put("count", count.toIntOrNull() ?: 1)
+                )
+            }
+            val a = o.optJSONArray("codes")
+            made = if (a == null) emptyList() else List(a.length()) { a.getString(it) }
+            reload++
+        }
+    }) { Text("Cipta kod") }
+    if (made.isNotEmpty()) {
+        Card {
+            Column(Modifier.padding(10.dp)) {
+                Text("Kod baru:", style = MaterialTheme.typography.labelLarge)
+                made.forEach { Text(it, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold) }
+                Row {
+                    TextButton(onClick = { copy(made.joinToString("\n")) }) { Text("Salin") }
+                    TextButton(onClick = {
+                        val msg = "Kod aktivasi Studio Jana anda:\n" + made.joinToString("\n") +
+                            "\n\nBuka app Studio Jana, masukkan kod ini untuk aktifkan."
+                        ctx.startActivity(
+                            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Hantar kod")
+                        )
+                    }) { Text("Hantar") }
+                }
+            }
+        }
+    }
+
+    HorizontalDivider()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Semua kod (${codes.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        TextButton(onClick = { reload++ }) { Text("Muat semula") }
+    }
+    codes.forEach { c ->
+        val code = c.optString("code")
+        val unlimited = c.optString("kind") == "unlimited"
+        val exp = c.optLong("expires_at")
+        val status = when {
+            c.optString("status") == "disabled" -> "⛔ dinyahaktif"
+            !c.optBoolean("active") && c.optString("reason") == "expired" -> "⌛ tamat"
+            !c.optBoolean("active") && c.optString("reason") == "no_coins" -> "🪙 habis"
+            c.optLong("activated_at") == 0L -> "🆕 belum diguna"
+            else -> "✅ aktif"
+        }
+        Card {
+            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(code, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(status, style = MaterialTheme.typography.labelSmall)
+                }
+                if (c.optString("note").isNotBlank()) Text(c.optString("note"), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    (if (unlimited) "♾ Unlimited" else "🪙 ${c.optInt("coins")} koin") +
+                        (if (exp > 0) " · tamat ${dateFmt.format(Date(exp))}"
+                        else if (c.optInt("days") > 0) " · ${c.optInt("days")} hari selepas aktif" else "") +
+                        (if (c.optInt("daily_limit") > 0) " · had ${c.optInt("daily_limit")}/hari" else "") +
+                        " · guna ${c.optInt("total_used")} · ${if (c.optString("device").isNotBlank()) "📱 terikat" else "📱 bebas"}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = { copy(code) }) { Text("Salin") }
+                    if (!unlimited) TextButton(onClick = { edit = code to "add_coins" }) { Text("+Koin") }
+                    TextButton(onClick = { edit = code to "add_days" }) { Text("+Hari") }
+                    TextButton(onClick = { edit = code to "daily_limit" }) { Text("Had") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = {
+                        run { withContext(Dispatchers.IO) { ServerApi.adminPost("/codes/$code", JSONObject().put("action", "reset_device")) }; reload++ }
+                    }) { Text("Reset telefon") }
+                    val disabled = c.optString("status") == "disabled"
+                    TextButton(onClick = {
+                        run {
+                            withContext(Dispatchers.IO) {
+                                ServerApi.adminPost("/codes/$code", JSONObject().put("action", if (disabled) "enable" else "disable"))
+                            }
+                            reload++
+                        }
+                    }) { Text(if (disabled) "Aktifkan" else "Nyahaktif") }
+                    TextButton(onClick = { edit = code to "delete" }) { Text("Padam", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
+
+    edit?.let { (code, action) ->
+        var v by remember(code, action) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { edit = null },
+            title = {
+                Text(
+                    when (action) {
+                        "add_coins" -> "Tambah koin — $code"
+                        "add_days" -> "Tambah hari — $code"
+                        "daily_limit" -> "Had sehari — $code"
+                        else -> "Padam $code?"
+                    }
+                )
+            },
+            text = {
+                if (action == "delete") Text("User dengan kod ini tidak boleh guna app lagi.")
+                else NumField(
+                    when (action) {
+                        "add_coins" -> "Bilangan koin (negatif untuk tolak)"
+                        "add_days" -> "Bilangan hari"
+                        else -> "Had sehari (0 = tiada had)"
+                    }, v, Modifier.fillMaxWidth(), allowMinus = true
+                ) { v = it }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val cd = code
+                    val act = action
+                    val value = v.toIntOrNull() ?: 0
+                    edit = null
+                    run {
+                        withContext(Dispatchers.IO) {
+                            if (act == "delete") ServerApi.adminDelete("/codes/$cd")
+                            else ServerApi.adminPost("/codes/$cd", JSONObject().put("action", act).put("value", value))
+                        }
+                        reload++
+                    }
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { edit = null }) { Text("Batal") } }
+        )
+    }
+}
+
+@Composable
+private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var cur by remember { mutableStateOf<JSONObject?>(null) }
+    var reload by remember { mutableStateOf(0) }
+    var nx by remember { mutableStateOf("") }
+    var gem by remember { mutableStateOf("") }
+    var tg by remember { mutableStateOf("") }
+    var wa by remember { mutableStateOf("") }
+    var cOmni by remember { mutableStateOf("") }
+    var cVeo by remember { mutableStateOf("") }
+    var cImg by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("") }
+
+    LaunchedEffect(reload) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/settings") }
+            cur = o
+            tg = o.optString("telegram"); wa = o.optString("whatsapp")
+            cOmni = o.optInt("cost_omni").toString(); cVeo = o.optInt("cost_veo").toString()
+            cImg = o.optInt("cost_image").toString(); model = o.optString("prompt_model")
+        }
+    }
+    val o = cur
+    Text(
+        "API key disimpan di server sahaja — tidak pernah dihantar ke telefon user. Biar kosong untuk kekalkan.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    OutlinedTextField(
+        nx, { nx = it }, Modifier.fillMaxWidth(), label = { Text("API key Nexabot (nxb_…)") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        supportingText = { Text(o?.optString("nx_key")?.takeIf { it.isNotBlank() }?.let { "🔒 Tersimpan ($it)" } ?: "Belum diisi") }
+    )
+    OutlinedTextField(
+        gem, { gem = it }, Modifier.fillMaxWidth(), label = { Text("Gemini API key (Auto Prompt & caption)") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        supportingText = { Text(o?.optString("gemini_key")?.takeIf { it.isNotBlank() }?.let { "🔒 Tersimpan ($it)" } ?: "Belum diisi") }
+    )
+    OutlinedTextField(model, { model = it }, Modifier.fillMaxWidth(), label = { Text("Model Gemini (Auto Prompt)") }, singleLine = true)
+    Text("Kos setiap jana (koin)", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NumField("Video Omni", cOmni, Modifier.weight(1f)) { cOmni = it }
+        NumField("Video Veo", cVeo, Modifier.weight(1f)) { cVeo = it }
+        NumField("Gambar", cImg, Modifier.weight(1f)) { cImg = it }
+    }
+    Text("Hubungi admin (dipapar bila pakej tamat / koin habis)", style = MaterialTheme.typography.titleSmall)
+    OutlinedTextField(tg, { tg = it }, Modifier.fillMaxWidth(), label = { Text("Telegram (cth https://t.me/namaanda)") }, singleLine = true)
+    OutlinedTextField(wa, { wa = it }, Modifier.fillMaxWidth(), label = { Text("WhatsApp (cth 60123456789)") }, singleLine = true)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = {
+            run {
+                withContext(Dispatchers.IO) {
+                    ServerApi.adminPost(
+                        "/settings", JSONObject().put("nx_key", nx).put("gemini_key", gem).put("telegram", tg)
+                            .put("whatsapp", wa).put("cost_omni", cOmni).put("cost_veo", cVeo)
+                            .put("cost_image", cImg).put("prompt_model", model)
+                    )
+                }
+                nx = ""; gem = ""
+                reload++
+                Toast.makeText(ctx, "Tetapan server disimpan", Toast.LENGTH_SHORT).show()
+            }
+        }) { Text("Simpan") }
+        OutlinedButton(onClick = {
+            run {
+                val c = withContext(Dispatchers.IO) { ServerApi.adminGet("/credit") }
+                Toast.makeText(ctx, "Baki Nexabot: ${c.optDouble("credit")} kredit", Toast.LENGTH_LONG).show()
+            }
+        }) { Text("Baki Nexabot") }
+    }
+}
+
+@Composable
+private fun PasswordSection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var n1 by remember { mutableStateOf("") }
+    var n2 by remember { mutableStateOf("") }
+    OutlinedTextField(
+        n1, { n1 = it }, Modifier.fillMaxWidth(), label = { Text("Kata laluan baru (min 6)") },
+        singleLine = true, visualTransformation = PasswordVisualTransformation()
+    )
+    OutlinedTextField(
+        n2, { n2 = it }, Modifier.fillMaxWidth(), label = { Text("Ulang kata laluan baru") },
+        singleLine = true, visualTransformation = PasswordVisualTransformation()
+    )
+    Button(onClick = {
+        when {
+            n1.length < 6 -> Toast.makeText(ctx, "Sekurang-kurangnya 6 aksara", Toast.LENGTH_SHORT).show()
+            n1 != n2 -> Toast.makeText(ctx, "Kata laluan tidak sama", Toast.LENGTH_SHORT).show()
+            else -> run {
+                withContext(Dispatchers.IO) { ServerApi.adminPost("/password", JSONObject().put("new", n1)) }
+                ServerApi.adminPw = n1
+                n1 = ""; n2 = ""
+                Toast.makeText(ctx, "Kata laluan admin ditukar", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }) { Text("Tukar kata laluan") }
+    Text(
+        "Reset login (lupa kata laluan): GitHub › Actions › Deploy Server › Run workflow › tick \"Reset kata laluan admin\". " +
+            "Kata laluan kembali kepada secret ADMIN_PASSWORD dalam GitHub.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun NumField(label: String, v: String, modifier: Modifier, allowMinus: Boolean = false, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        v,
+        { s -> onChange(s.filterIndexed { i, ch -> ch.isDigit() || (allowMinus && i == 0 && ch == '-') }) },
+        modifier,
+        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+    )
 }

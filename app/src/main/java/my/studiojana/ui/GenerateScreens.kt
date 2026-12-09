@@ -108,12 +108,7 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
         }
 
         StepCard(4, "Tetapan") {
-            ChoiceRow(
-                "Penyedia",
-                listOf("nexabot" to "Nexabot", "kz" to "KZMart"),
-                vm.provider
-            ) { vm.selectProvider(it) }
-            if (vm.provider == "nexabot") {
+            run {
                 ChoiceRow(
                     "Model",
                     listOf("omni" to "Omni 1.2 (default)", "veo" to "Veo 3.1"),
@@ -138,13 +133,9 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
             ) { vm.count = it.toInt() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoPill("${vm.total} video")
-                InfoPill(
-                    when {
-                        vm.provider == "kz" -> "≈ ${rm(vm.total * 0.10)}"
-                        vm.isVeo -> "≈ ${cr(vm.total * 0.05)} kredit"
-                        else -> "≈ ${cr(vm.total * 0.3)} kredit"
-                    }
-                )
+                val acc by my.studiojana.net.ServerApi.account.collectAsStateWithLifecycle()
+                val per = acc?.let { if (vm.isVeo) it.costVeo else it.costOmni } ?: 1
+                InfoPill(if (acc?.kind == "unlimited") "Unlimited" else "${vm.total * per} koin")
             }
         }
 
@@ -208,11 +199,6 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
 
         StepCard(3, "Tetapan") {
             ChoiceRow(
-                "Penyedia",
-                listOf("nexabot" to "Nexabot · Nano Banana Pro", "gemini" to "Gemini"),
-                vm.provider
-            ) { vm.selectProvider(it) }
-            ChoiceRow(
                 "Bilangan gambar",
                 (1..4).map { "$it" to "$it gambar" },
                 vm.count.toString()
@@ -228,10 +214,8 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             ) { vm.ratio = it }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoPill("${vm.count} gambar")
-                InfoPill(
-                    if (vm.provider == "nexabot") "≈ ${cr(vm.count * 0.5)} kredit Nexabot"
-                    else "≈ ${rm(vm.count * 0.17)} (Gemini)"
-                )
+                val acc by my.studiojana.net.ServerApi.account.collectAsStateWithLifecycle()
+                InfoPill(if (acc?.kind == "unlimited") "Unlimited" else "${vm.count * (acc?.costImage ?: 1)} koin")
             }
         }
 
@@ -242,8 +226,7 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             onClick = { vm.generate() }
         )
         Text(
-            if (vm.provider == "nexabot") "Jana gambar guna Nexabot (Nano Banana Pro 2.1) — perlukan API key & kredit Nexabot."
-            else "Jana gambar guna Gemini (Nano Banana) — perlukan Gemini API key dengan billing aktif.",
+            "Jana gambar guna Nano Banana Pro 2.1.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
