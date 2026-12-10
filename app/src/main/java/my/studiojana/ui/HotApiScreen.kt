@@ -322,13 +322,15 @@ private fun HotApiCard(rank: Int, p: HotProduct) {
                 }
             }
             Text(
-                "🔥 ${soldText(p.sold)} terjual" + (p.rating?.let { " · ⭐ " + String.format(Locale.US, "%.1f", it) + " (${soldText(p.reviews)})" } ?: ""),
+                "🔥 ${soldText(p.sold)} terjual" + (p.rating?.takeIf { it > 0 }?.let {
+                    " · ⭐ " + String.format(Locale.US, "%.1f", it) + (if (p.reviews > 0) " (${soldText(p.reviews)})" else "")
+                } ?: ""),
                 fontSize = 12.sp, color = Color(0xFF34D399)
             )
-            if (p.commission != null || p.totalSold > 0 || p.growth != null) {
+            if ((p.commission ?: 0.0) > 0 || p.totalSold > 0 || p.growth != null) {
                 Text(
                     listOfNotNull(
-                        p.commission?.let { "💰 Komisen " + String.format(Locale.US, "%.0f%%", if (it <= 1) it * 100 else it) },
+                        p.commission?.takeIf { it > 0 }?.let { "💰 Komisen " + String.format(Locale.US, "%.0f%%", if (it <= 1) it * 100 else it) },
                         p.totalSold.takeIf { it > 0 }?.let { "Jumlah ${soldText(it)}" },
                         p.growth?.let { (if (it >= 0) "📈 +" else "📉 ") + String.format(Locale.US, "%.0f%%", if (kotlin.math.abs(it) <= 10) it * 100 else it) },
                     ).joinToString(" · "),

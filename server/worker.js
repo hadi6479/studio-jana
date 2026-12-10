@@ -748,7 +748,7 @@ async function hotRank(req, env, c) {
   const soldKey = period === "day" ? "totalSale1dCnt" : period === "week" ? "totalSale7dCnt" : "totalSale30dCnt";
   for (let back = 0; back < 2; back++) {
     const dateInfo = rankDate(period, back);
-    const key = `rank:${region}:${category}:${dateInfo.type}:${dateInfo.value}:${page}`;
+    const key = `rank2:${region}:${category}:${dateInfo.type}:${dateInfo.value}:${page}`;
     const hit = await cacheGet(env, s, key);
     if (hit) return json({ ok: true, cached: true, ...hit });
     const lim = await hotLimitCheck(env, s, c);
@@ -777,7 +777,9 @@ async function hotRank(req, env, c) {
         if (!seen.has(id)) { seen.add(id); merged.push(p); }
       }
       merged.sort((a, b) => (Number(b.totalSale7dCnt) || 0) - (Number(a.totalSale7dCnt) || 0));
-      res = { products: merged, total: merged.length, totalPage: ok.some((r) => r.products.length >= 10) ? page + 1 : page };
+      // ada halaman seterusnya jika mana-mana kata kunci masih ada data
+      const anyMore = ok.some((r) => (r.totalPage ? page < r.totalPage : r.products.length > 0));
+      res = { products: merged, total: merged.length, totalPage: anyMore ? page + 1 : page };
       fallback = true;
     }
     await lim.count();
