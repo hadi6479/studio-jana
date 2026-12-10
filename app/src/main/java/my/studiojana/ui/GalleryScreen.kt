@@ -172,7 +172,8 @@ fun GalleryScreen(all: List<MediaItem>) {
                         onDelete = { toDelete = item },
                         onRetry = { Jobs.retry(ctx, item) },
                         onSave = { saveAll(listOf(item)) },
-                        onShare = { share(ctx, item) }
+                        onShare = { share(ctx, item) },
+                        onEdit = { editing = item }
                     )
                 }
             }
@@ -267,6 +268,7 @@ private fun MediaCard(
     onRetry: () -> Unit,
     onSave: () -> Unit,
     onShare: () -> Unit,
+    onEdit: () -> Unit = {},
 ) {
     Card(
         Modifier.fillMaxWidth()
@@ -375,6 +377,11 @@ private fun MediaCard(
                 modifier = Modifier.weight(1f)
             )
             if (item.status == Status.DONE) {
+                if (item.isVideo) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+                        Text("✂️", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
                 IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
                     Icon(Icons.Default.Share, "Kongsi", modifier = Modifier.size(20.dp))
                 }
