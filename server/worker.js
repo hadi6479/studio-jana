@@ -649,22 +649,37 @@ async function hotSearch(req, env, c) {
     const r = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(ck).first();
     if (r && +r.v >= limit) return err(429, `Had carian hari ini (${limit}) sudah dicapai. Cuba kata kunci yang sudah dicari, atau esok.`);
   }
-  const params = new URLSearchParams(cursor ? { cursor, country_code: country } : { queries: q, country_code: country, order: "total_sale_nd_cnt" });
-  // 5xx / 429 = gangguan sementara di pihak Scrapier — cuba semula dengan jeda (tidak dicaj)
+  const base = cursor ? { cursor, country_code: country } : { queries: q, country_code: country, order: "total_sale_nd_cnt" };
+  // 5xx / 429 = gangguan di pihak Scrapier (tidak dicaj). Cuba beberapa cara sebelum mengalah.
+  const tries = [
+    { method: "GET", url: SCRAPIER + "?" + new URLSearchParams(base).toString() },
+    { method: "POST", url: SCRAPIER, body: JSON.stringify(base) },
+    { method: "GET", url: SCRAPIER + "?" + new URLSearchParams({ ...base, use_proxy: "false" }).toString() },
+  ];
   let r = null, text = "";
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const log = [];
+  for (let i = 0; i < tries.length; i++) {
+    const t = tries[i];
     try {
-      r = await fetch(SCRAPIER + "?" + params.toString(), {
-        method: "GET",
-        headers: { "X-API-Key": s.scr_key, accept: "application/json" },
+      r = await fetch(t.url, {
+        method: t.method,
+        headers: { "X-API-Key": s.scr_key, accept: "application/json", ...(t.body ? { "content-type": "application/json" } : {}) },
+        body: t.body,
       });
       text = await r.text();
+      log.push(`${t.method}${i === 2 ? "/np" : ""}:${r.status}`);
     } catch (e) {
       r = null;
-      text = "";
+      text = String(e && e.message || e);
+      log.push(`${t.method}:ERR`);
     }
     if (r && r.status < 500 && r.status !== 429) break;
-    if (attempt < 2) await new Promise((res) => setTimeout(res, 2000 * (attempt + 1)));
+    if (i < tries.length - 1) await new Promise((res) => setTimeout(res, 1500 * (i + 1)));
+  }
+  if (r && (r.status >= 500 || r.status === 429)) {
+    let msg = "";
+    try { const j = JSON.parse(text); msg = j.detail || (j.error && (j.error.message || j.error)) || j.message || ""; } catch (_) { msg = text; }
+    return err(502, `Scrapier gangguan [${log.join(" ")}] ${String(msg).replace(/\s+/g, " ").slice(0, 140)}`.trim());
   }
   if (!r) return err(502, "Tidak dapat hubungi Scrapier. Cuba lagi sebentar.");
   let o = {};
