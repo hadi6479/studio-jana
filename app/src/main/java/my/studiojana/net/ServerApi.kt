@@ -100,9 +100,12 @@ data class Package(
 data class HotProduct(
     val id: String, val name: String, val price: Double?, val orig: Double?, val off: String,
     val sold: Long, val rating: Double?, val reviews: Long, val img: String, val url: String, val seller: String,
+    val totalSold: Long = 0, val commission: Double? = null, val growth: Double? = null, val category: String = "",
 )
 
 data class HotResult(val products: List<HotProduct>, val nextCursor: String, val at: Long, val cached: Boolean)
+data class HotConfig(val on: Boolean, val keywords: List<String>, val rankOn: Boolean, val categories: List<Pair<String, String>>)
+data class HotRank(val products: List<HotProduct>, val hasMore: Boolean, val date: String, val at: Long)
 
 data class PayMethods(val toyyib: Boolean, val tng: Boolean, val sandbox: Boolean)
 data class OrderStart(val id: String, val method: String, val amount: Int, val payUrl: String, val qrUrl: String)
@@ -291,28 +294,42 @@ object ServerApi {
 
     // ---------- produk hot ----------
 
-    /** (aktif?, senarai kata kunci admin) */
-    fun hotKeywords(): Pair<Boolean, List<String>> {
+    fun hotConfig(): HotConfig {
         http.newCall(Request.Builder().url("$BASE/v1/hot/keywords").get().build()).execute().use { r ->
             val o = JSONObject(r.body?.string().orEmpty())
             val a = o.optJSONArray("keywords")
-            return o.optBoolean("on") to (if (a == null) emptyList() else List(a.length()) { a.optString(it) })
+            val c = o.optJSONArray("categories")
+            return HotConfig(
+                o.optBoolean("on"),
+                if (a == null) emptyList() else List(a.length()) { a.optString(it) },
+                o.optBoolean("rank_on"),
+                if (c == null) emptyList() else List(c.length()) { c.getJSONObject(it).let { j -> j.optString("label") to j.optString("value") } }
+            )
+        }
+    }
+
+    private fun hotProducts(o: JSONObject): List<HotProduct> {
+        val a = o.optJSONArray("products") ?: return emptyList()
+        fun d(j: JSONObject, k: String): Double? = if (j.isNull(k) || !j.has(k)) null else j.optDouble(k).takeIf { !it.isNaN() }
+        return List(a.length()) {
+            val p = a.getJSONObject(it)
+            HotProduct(
+                p.optString("id"), p.optString("name"), d(p, "price"), d(p, "orig"),
+                if (p.isNull("off")) "" else p.optString("off"), p.optLong("sold"), d(p, "rating"),
+                p.optLong("reviews"), p.optString("img"), p.optString("url"), p.optString("seller"),
+                p.optLong("total_sold"), d(p, "commission"), d(p, "growth"), p.optString("category")
+            )
         }
     }
 
     fun hotSearch(q: String, cursor: String = ""): HotResult {
         val o = postJson("/v1/hot/search", JSONObject().put("q", q).put("cursor", cursor))
-        val a = o.optJSONArray("products")
-        fun d(j: JSONObject, k: String): Double? = if (j.isNull(k) || !j.has(k)) null else j.optDouble(k).takeIf { !it.isNaN() }
-        val list = if (a == null) emptyList() else List(a.length()) {
-            val p = a.getJSONObject(it)
-            HotProduct(
-                p.optString("id"), p.optString("name"), d(p, "price"), d(p, "orig"),
-                if (p.isNull("off")) "" else p.optString("off"), p.optLong("sold"), d(p, "rating"),
-                p.optLong("reviews"), p.optString("img"), p.optString("url"), p.optString("seller")
-            )
-        }
-        return HotResult(list, o.optString("next_cursor"), o.optLong("at"), o.optBoolean("cached"))
+        return HotResult(hotProducts(o), o.optString("next_cursor"), o.optLong("at"), o.optBoolean("cached"))
+    }
+
+    fun hotRank(category: String, period: String, page: Int): HotRank {
+        val o = postJson("/v1/hot/rank", JSONObject().put("category", category).put("period", period).put("page", page))
+        return HotRank(hotProducts(o), o.optBoolean("has_more"), o.optString("date"), o.optLong("at"))
     }
 
     // ---------- pakej & bayaran ----------

@@ -91,8 +91,8 @@ fun HotApiScreen() {
     var error by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        runCatching { withContext(Dispatchers.IO) { ServerApi.hotKeywords() } }
-            .onSuccess { on = it.first; keywords = it.second }
+        runCatching { withContext(Dispatchers.IO) { ServerApi.hotConfig() } }
+            .onSuccess { on = it.on; keywords = it.keywords }
             .onFailure { on = false; error = it.message ?: "Gagal" }
     }
 
@@ -172,6 +172,97 @@ fun HotApiScreen() {
     }
 }
 
+/** Ranking produk paling laris ikut kategori (Nexscope / FastMoss). */
+@Composable
+fun HotRankScreen() {
+    val scope = rememberCoroutineScope()
+    val signed by ServerApi.activated.collectAsStateWithLifecycle()
+    var cfg by remember { mutableStateOf<my.studiojana.net.HotConfig?>(null) }
+    var cat by rememberSaveable { mutableStateOf("") }
+    var period by rememberSaveable { mutableStateOf("week") }
+    var products by remember { mutableStateOf<List<HotProduct>>(emptyList()) }
+    var page by remember { mutableStateOf(1) }
+    var more by remember { mutableStateOf(false) }
+    var date by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var loadedKey by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        runCatching { withContext(Dispatchers.IO) { ServerApi.hotConfig() } }
+            .onSuccess { cfg = it; if (cat.isBlank()) cat = it.categories.firstOrNull()?.second.orEmpty() }
+            .onFailure { error = it.message ?: "Gagal" }
+    }
+
+    fun load(next: Boolean = false) {
+        if (!signed) { ServerApi.needLogin.value = true; return }
+        if (busy) return
+        val pg = if (next) page + 1 else 1
+        busy = true
+        error = ""
+        if (!next) products = emptyList()
+        scope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { ServerApi.hotRank(cat, period, pg) }
+                products = if (next) products + r.products else r.products
+                page = pg
+                more = r.hasMore
+                date = r.date
+                loadedKey = "$cat|$period"
+                if (r.products.isEmpty() && !next) error = "Tiada data ranking untuk pilihan ini."
+            } catch (e: Exception) {
+                error = e.message ?: "Gagal"
+            }
+            busy = false
+        }
+    }
+    LaunchedEffect(cfg, cat, period, signed) {
+        if (cfg?.rankOn == true && signed && "$cat|$period" != loadedKey) load()
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Produk paling laris di TikTok Shop Malaysia ikut kategori, dengan kadar komisen affiliate.", fontSize = 12.sp, color = Brand.TextDim)
+                val c = cfg
+                if (c != null && !c.rankOn) Text("Ranking kategori belum diaktifkan admin.", color = Brand.Orange, fontSize = 13.sp)
+                if (!signed) GradientButton("Log masuk untuk lihat ranking", enabled = true, onClick = { ServerApi.needLogin.value = true })
+                if (c != null && c.categories.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        c.categories.forEach { (label, value) -> FilterChip(cat == value, { cat = value }, { Text(label) }) }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("day" to "Semalam", "week" to "Minggu lepas", "month" to "Bulan ini").forEach { (k, l) ->
+                        FilterChip(period == k, { period = k }, { Text(l) })
+                    }
+                }
+                if (products.isNotEmpty()) {
+                    Text(
+                        "${products.size} produk · tempoh $date · jualan = " +
+                            (when (period) { "day" -> "1 hari"; "week" -> "7 hari"; else -> "30 hari" }),
+                        fontSize = 12.sp, color = Brand.TextDim
+                    )
+                }
+                if (error.isNotBlank()) Text(error, color = Brand.Error, fontSize = 13.sp)
+            }
+        }
+        itemsIndexed(products, key = { i, p -> "r${p.id}_$i" }) { i, p -> HotApiCard(i + 1, p) }
+        item {
+            when {
+                busy -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                more && products.isNotEmpty() -> OutlinedButton(onClick = { load(next = true) }, modifier = Modifier.fillMaxWidth()) { Text("Muat 10 lagi") }
+                else -> {}
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
 @Composable
 private fun HotApiCard(rank: Int, p: HotProduct) {
     val ctx = LocalContext.current
@@ -214,6 +305,16 @@ private fun HotApiCard(rank: Int, p: HotProduct) {
                 "🔥 ${soldText(p.sold)} terjual" + (p.rating?.let { " · ⭐ " + String.format(Locale.US, "%.1f", it) + " (${soldText(p.reviews)})" } ?: ""),
                 fontSize = 12.sp, color = Color(0xFF34D399)
             )
+            if (p.commission != null || p.totalSold > 0 || p.growth != null) {
+                Text(
+                    listOfNotNull(
+                        p.commission?.let { "💰 Komisen " + String.format(Locale.US, "%.0f%%", if (it <= 1) it * 100 else it) },
+                        p.totalSold.takeIf { it > 0 }?.let { "Jumlah ${soldText(it)}" },
+                        p.growth?.let { (if (it >= 0) "📈 +" else "📉 ") + String.format(Locale.US, "%.0f%%", if (kotlin.math.abs(it) <= 10) it * 100 else it) },
+                    ).joinToString(" · "),
+                    fontSize = 11.sp, color = Color(0xFFFFD54F)
+                )
+            }
             if (p.seller.isNotBlank()) Text("🏪 ${p.seller}", fontSize = 11.sp, color = Brand.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row {
                 TextButton(onClick = {

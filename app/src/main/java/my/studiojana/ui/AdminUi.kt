@@ -608,6 +608,10 @@ private fun HotAdminSection(run: (suspend () -> Unit) -> Unit) {
     var cache by remember { mutableStateOf("6") }
     var daily by remember { mutableStateOf("30") }
     var kws by remember { mutableStateOf("") }
+    var provider by remember { mutableStateOf("scrapier") }
+    var nxKey by remember { mutableStateOf("") }
+    var rankOn by remember { mutableStateOf(false) }
+    var cats by remember { mutableStateOf("") }
     var reload by remember { mutableStateOf(0) }
     LaunchedEffect(reload) {
         run {
@@ -616,10 +620,31 @@ private fun HotAdminSection(run: (suspend () -> Unit) -> Unit) {
             on = o.optBoolean("hot_on"); country = o.optString("hot_country", "MY")
             cache = o.optInt("hot_cache_hours", 6).toString(); daily = o.optInt("hot_daily", 30).toString()
             kws = o.optString("hot_keywords")
+            provider = o.optString("hot_provider", "scrapier").ifBlank { "scrapier" }
+            rankOn = o.optBoolean("rank_on"); cats = o.optString("rank_categories")
         }
     }
     Text("Carian pantas produk hot TikTok Shop melalui Scrapier (scrapier.io). Setiap carian baharu guna kredit Scrapier; hasil disimpan (cache) supaya user lain tak guna kredit lagi.", style = MaterialTheme.typography.bodySmall)
-    Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan carian pantas", Modifier.weight(1f)); Switch(on, { on = it }) }
+    // ---- Nexscope ----
+    Text("Nexscope (FastMoss) — ranking kategori + carian", style = MaterialTheme.typography.titleSmall)
+    OutlinedTextField(
+        nxKey, { nxKey = it.trim() }, Modifier.fillMaxWidth(), label = { Text("API key Nexscope") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        supportingText = { Text(cur?.optString("nxs_key")?.takeIf { it.isNotBlank() }?.let { "🔒 Tersimpan ($it) — biar kosong untuk kekalkan" } ?: "Belum diisi (nexscope.ai › API Access)") }
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan 🏆 Ranking kategori", Modifier.weight(1f)); Switch(rankOn, { rankOn = it }) }
+    OutlinedTextField(
+        cats, { cats = it }, Modifier.fillMaxWidth(), minLines = 4,
+        label = { Text("Kategori ranking (Label|English)") },
+        supportingText = { Text("Satu setiap baris. Contoh: Rumah & dapur|Home Supplies. Nama selepas | mesti nama kategori TikTok dalam English.") }
+    )
+    HorizontalDivider()
+    Text("Carian kata kunci (🔎 Carian)", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(provider == "nexscope", { provider = "nexscope" }, { Text("Guna Nexscope") })
+        FilterChip(provider == "scrapier", { provider = "scrapier" }, { Text("Guna Scrapier") })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan carian kata kunci", Modifier.weight(1f)); Switch(on, { on = it }) }
     OutlinedTextField(
         key, { key = it.trim() }, Modifier.fillMaxWidth(), label = { Text("API key Scrapier (sk_live_…)") }, singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
@@ -643,9 +668,12 @@ private fun HotAdminSection(run: (suspend () -> Unit) -> Unit) {
                 ServerApi.adminPost(
                     "/settings", JSONObject().put("hot_on", if (on) "1" else "0").put("scr_key", key).put("hot_country", country)
                         .put("hot_cache_hours", cache).put("hot_daily", daily).put("hot_keywords", kws)
+                        .put("nxs_key", nxKey).put("hot_provider", provider).put("rank_on", if (rankOn) "1" else "0")
+                        .put("rank_categories", cats)
                 )
             }
             key = ""
+            nxKey = ""
             reload++
             Toast.makeText(ctx, "Tetapan produk hot disimpan", Toast.LENGTH_SHORT).show()
         }

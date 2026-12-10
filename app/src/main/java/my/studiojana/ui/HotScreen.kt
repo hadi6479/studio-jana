@@ -68,17 +68,22 @@ private val TIKTOK_PKGS = listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.mus
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HotScreen() {
-    var mode by rememberSaveable { mutableStateOf("api") }
+    var mode by rememberSaveable { mutableStateOf("rank") }
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterChip(selected = mode == "api", onClick = { mode = "api" }, label = { Text("🔎 Carian pantas") })
+            FilterChip(selected = mode == "rank", onClick = { mode = "rank" }, label = { Text("🏆 Ranking") })
+            FilterChip(selected = mode == "api", onClick = { mode = "api" }, label = { Text("🔎 Carian") })
             FilterChip(selected = mode == "phone", onClick = { mode = "phone" }, label = { Text("📱 Mod telefon") })
         }
         Box(Modifier.weight(1f)) {
-            if (mode == "api") HotApiScreen() else HotPhoneScreen()
+            when (mode) {
+                "rank" -> HotRankScreen()
+                "api" -> HotApiScreen()
+                else -> HotPhoneScreen()
+            }
         }
     }
 }

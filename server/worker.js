@@ -58,6 +58,8 @@ const DEFAULTS = {
   ty_key: "", ty_cat: "", ty_sandbox: "0", ty_qr: "1", ty_fee_customer: "0", ty_email: "", ty_on: "0",
   tng_on: "0",
   // Produk hot (Scrapier TikTok Shop)
+  nxs_key: "", hot_provider: "scrapier", rank_on: "0",
+  rank_categories: "Rumah & dapur|Home Supplies\nPeralatan dapur|Kitchenware\nPerabot|Furniture\nTekstil & cadar|Textiles & Soft Furnishings\nPerkakas elektrik rumah|Household Appliances\nKecantikan|Beauty & Personal Care\nFesyen wanita|Womenswear & Underwear\nMakanan & minuman|Food & Beverages\nTelefon & elektronik|Phones & Electronics",
   scr_key: "", hot_on: "0", hot_country: "MY", hot_cache_hours: "6", hot_daily: "30",
   hot_keywords: "sarung sofa\ntilam\ncadar\nlangsir\nperabot rumah\nperalatan dapur\nbekas makanan\nrak simpanan",
   // Mesej siaran
@@ -625,8 +627,180 @@ function mapProduct(p) {
   };
 }
 
+// ---------- Nexscope (FastMoss) ----------
+
+const NEXSCOPE = "https://api.nexscope.ai/api/skill-api/v1/skills/";
+
+function rankCategories(s) {
+  return String(s.rank_categories || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 40).map((x) => {
+    const [label, en] = x.split("|").map((y) => y.trim());
+    return { label, value: en || label };
+  });
+}
+
+async function nexscope(s, slug, body) {
+  let r, text = "";
+  try {
+    r = await fetch(NEXSCOPE + slug + "/run", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + s.nxs_key, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+    text = await r.text();
+  } catch (e) {
+    throw new Error("Tidak dapat hubungi Nexscope. Cuba lagi sebentar.");
+  }
+  let o = {};
+  try { o = JSON.parse(text); } catch (_) {}
+  const msg = o.msg || o.message || o.errmsg || (o.error && (o.error.message || o.error)) || text.slice(0, 140);
+  if (r.status === 401 || r.status === 403) throw new Error("API key Nexscope tidak sah. Hubungi admin.");
+  if (r.status === 402) throw new Error("Kredit Nexscope admin sudah habis. Hubungi admin.");
+  if (r.status === 429) throw new Error("Nexscope sibuk (429). Cuba lagi sebentar.");
+  if (!r.ok) throw new Error(`Nexscope ralat ${r.status}: ${String(msg).slice(0, 140)}`);
+  if (o.code !== undefined && o.code !== null && +o.code !== 0) throw new Error("Nexscope: " + String(msg).slice(0, 160));
+  if (o.errcode && +o.errcode !== 0) throw new Error("Nexscope: " + String(o.errmsg || msg).slice(0, 160));
+  const d = o.data && typeof o.data === "object" ? o.data : o;
+  return { products: Array.isArray(d.products) ? d.products : [], total: d.total || 0, totalPage: d.totalPage || 0 };
+}
+
+function mapNx(p, soldKey) {
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+  const id = String(p.productId || "");
+  return {
+    id,
+    name: String(p.title || ""),
+    price: num(p.price) ?? num(p.minPrice),
+    orig: null,
+    off: null,
+    sold: num(p[soldKey]) ?? num(p.totalSaleCnt) ?? 0,
+    total_sold: num(p.totalSaleCnt) ?? 0,
+    gmv: num(p.totalSaleGmvAmt),
+    growth: num(p.growthRate),
+    commission: num(p.productCommissionRate),
+    rating: num(p.productRating),
+    reviews: num(p.reviewCount) ?? 0,
+    img: String(p.imageUrl || ""),
+    url: String(p.tiktokUrl || (id ? `https://www.tiktok.com/view/product/${id}` : "")),
+    seller: String(p.shopName || ""),
+    category: String(p.categoryName || ""),
+  };
+}
+
+/** Tarikh untuk ranking: hari = semalam, minggu = minggu lepas (ISO), bulan = bulan semasa. Waktu Malaysia. */
+function rankDate(period, back) {
+  const now = new Date(Date.now() + 8 * 3600000);
+  if (period === "week") {
+    const d = new Date(now.getTime() - 7 * DAY * (1 + back));
+    const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+    const dayNum = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - dayNum);
+    const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+    const wk = Math.ceil(((t - y0) / DAY + 1) / 7);
+    return { type: "week", value: `${t.getUTCFullYear()}-${wk}` };
+  }
+  if (period === "month") {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+    return { type: "month", value: d.toISOString().slice(0, 7) };
+  }
+  return { type: "day", value: new Date(now.getTime() - DAY * (1 + back)).toISOString().slice(0, 10) };
+}
+
+async function hotLimitCheck(env, s, c) {
+  const limit = parseInt(s.hot_daily) || 0;
+  const ck = "hotcnt:" + c.code + ":" + today();
+  if (limit > 0) {
+    const r = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(ck).first();
+    if (r && +r.v >= limit) return { blocked: err(429, `Had carian hari ini (${limit}) sudah dicapai. Cuba yang sudah dicari, atau esok.`) };
+  }
+  return {
+    count: async () => {
+      if (limit > 0) await env.DB.prepare("INSERT INTO blobs(k, v) VALUES(?, '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1").bind(ck).run();
+    },
+  };
+}
+
+async function cacheGet(env, s, key) {
+  const ttl = Math.max(parseFloat(s.hot_cache_hours) || 0, 0) * 3600000;
+  if (ttl <= 0) return null;
+  const hit = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(key).first();
+  if (!hit) return null;
+  const o = JSON.parse(hit.v);
+  return Date.now() - o.at < ttl ? o : null;
+}
+const cachePut = (env, key, o) =>
+  env.DB.prepare("INSERT INTO blobs(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(key, JSON.stringify(o)).run();
+
+/** Ranking produk paling laris ikut kategori (Nexscope / FastMoss). */
+async function hotRank(req, env, c) {
+  const s = await settings(env);
+  if (s.rank_on !== "1" || !s.nxs_key) return err(503, "Ranking kategori belum diaktifkan admin");
+  const b = await req.json().catch(() => ({}));
+  const period = ["day", "week", "month"].includes(b.period) ? b.period : "week";
+  const category = String(b.category || "").trim().slice(0, 60);
+  const page = Math.min(Math.max(parseInt(b.page) || 1, 1), 20);
+  const region = /^[A-Z]{2}$/.test(s.hot_country) ? s.hot_country : "MY";
+  const soldKey = period === "day" ? "totalSale1dCnt" : period === "week" ? "totalSale7dCnt" : "totalSale30dCnt";
+  for (let back = 0; back < 2; back++) {
+    const dateInfo = rankDate(period, back);
+    const key = `rank:${region}:${category}:${dateInfo.type}:${dateInfo.value}:${page}`;
+    const hit = await cacheGet(env, s, key);
+    if (hit) return json({ ok: true, cached: true, ...hit });
+    const lim = await hotLimitCheck(env, s, c);
+    if (lim.blocked) return lim.blocked;
+    let res;
+    try {
+      res = await nexscope(s, "tiktok-top-selling-products", {
+        region, dateInfo, page, pageSize: 10, orderby: { field: "units_sold", order: "desc" },
+        ...(category ? { category } : {}),
+      });
+    } catch (e) {
+      return err(502, e.message);
+    }
+    await lim.count();
+    // data tempoh semasa mungkin belum siap — cuba tempoh sebelumnya sekali
+    if (!res.products.length && page === 1 && back === 0) continue;
+    const out = {
+      at: Date.now(), period, date: dateInfo.value, category, page,
+      has_more: res.totalPage ? page < res.totalPage : res.products.length >= 10,
+      products: res.products.map((p) => mapNx(p, soldKey)).filter((p) => p.name),
+    };
+    await cachePut(env, key, out);
+    return json({ ok: true, cached: false, ...out });
+  }
+  return json({ ok: true, cached: false, at: Date.now(), period, products: [], has_more: false });
+}
+
+async function hotSearchNexscope(env, s, c, q, page) {
+  const region = /^[A-Z]{2}$/.test(s.hot_country) ? s.hot_country : "MY";
+  const key = `nxq:${region}:${q.toLowerCase()}:${page}`;
+  const hit = await cacheGet(env, s, key);
+  if (hit) return json({ ok: true, cached: true, ...hit });
+  const lim = await hotLimitCheck(env, s, c);
+  if (lim.blocked) return lim.blocked;
+  let res;
+  try {
+    res = await nexscope(s, "tiktok-product-discovery", { keyword: q, region, orderField: "day7_units_sold", page, pageSize: 10 });
+  } catch (e) {
+    return err(502, e.message);
+  }
+  await lim.count();
+  const products = res.products.map((p) => mapNx(p, "totalSale7dCnt")).filter((p) => p.name);
+  const more = res.totalPage ? page < res.totalPage : products.length >= 10;
+  const out = { q, at: Date.now(), products, next_cursor: more ? "nx:" + (page + 1) : "" };
+  await cachePut(env, key, out);
+  return json({ ok: true, cached: false, ...out });
+}
+
 async function hotSearch(req, env, c) {
   const s = await settings(env);
+  if (s.hot_provider === "nexscope") {
+    if (s.hot_on !== "1" || !s.nxs_key) return err(503, "Carian produk hot belum diaktifkan admin");
+    const b0 = await req.json().catch(() => ({}));
+    const q0 = String(b0.q || "").trim().slice(0, 80);
+    if (!q0) return err(400, "Masukkan kata kunci");
+    const page = String(b0.cursor || "").startsWith("nx:") ? parseInt(String(b0.cursor).slice(3)) || 1 : 1;
+    return hotSearchNexscope(env, s, c, q0, Math.min(page, 20));
+  }
   if (s.hot_on !== "1" || !s.scr_key) return err(503, "Carian produk hot belum diaktifkan admin");
   const b = await req.json().catch(() => ({}));
   const q = String(b.q || "").trim().slice(0, 80);
@@ -849,12 +1023,12 @@ async function admin(req, env, url, parts) {
   if (what === "settings") {
     if (req.method === "POST") {
       const b = await req.json().catch(() => ({}));
-      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model", "ty_key", "ty_cat", "scr_key", "hot_country", "hot_cache_hours", "hot_daily",
+      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model", "ty_key", "ty_cat", "scr_key", "nxs_key", "hot_country", "hot_cache_hours", "hot_daily",
         "spin_limit", "earn_wait", "p_one", "p_five", "signup_coins"]) {
         if (b[k] !== undefined && String(b[k]).trim() !== "") await setSetting(env, k, String(b[k]).trim());
       }
       // medan yang boleh dikosongkan
-      for (const k of ["telegram", "whatsapp", "earn_links", "ty_email", "ty_sandbox", "ty_qr", "ty_fee_customer", "ty_on", "tng_on", "hot_on", "hot_keywords"]) {
+      for (const k of ["telegram", "whatsapp", "earn_links", "ty_email", "ty_sandbox", "ty_qr", "ty_fee_customer", "ty_on", "tng_on", "hot_on", "hot_keywords", "hot_provider", "rank_on", "rank_categories"]) {
         if (b[k] !== undefined) await setSetting(env, k, String(b[k]).trim());
       }
       return json({ ok: true });
@@ -871,6 +1045,7 @@ async function admin(req, env, url, parts) {
       callback_url: `${url.origin}/v1/pay/callback`,
       scr_key: mask(s.scr_key), hot_on: s.hot_on === "1", hot_country: s.hot_country, hot_cache_hours: +s.hot_cache_hours,
       hot_daily: +s.hot_daily, hot_keywords: s.hot_keywords,
+      nxs_key: mask(s.nxs_key), hot_provider: s.hot_provider, rank_on: s.rank_on === "1", rank_categories: s.rank_categories,
       bc_on: s.bc_on === "1", bc_title: s.bc_title, bc_text: s.bc_text, bc_btn_label: s.bc_btn_label, bc_btn_link: s.bc_btn_link,
     });
   }
@@ -1071,7 +1246,11 @@ export default {
       if (parts[1] === "contact" || parts[1] === "config") return json(publicConfig(await settings(env)));
       if (parts[1] === "hot" && parts[2] === "keywords") {
         const s = await settings(env);
-        return json({ ok: true, on: s.hot_on === "1" && !!s.scr_key, keywords: hotKeywords(s), country: s.hot_country });
+        const searchOn = s.hot_on === "1" && !!(s.hot_provider === "nexscope" ? s.nxs_key : s.scr_key);
+        return json({
+          ok: true, on: searchOn, keywords: hotKeywords(s), country: s.hot_country,
+          rank_on: s.rank_on === "1" && !!s.nxs_key, categories: rankCategories(s),
+        });
       }
       if (parts[1] === "packages") {
         const s = await settings(env);
@@ -1092,6 +1271,7 @@ export default {
       if (parts[1] === "redeem" && req.method === "POST") return await redeem(req, env, c);
       if (parts[1] === "phone" && req.method === "POST") return await setPhone(req, env, c);
       if (parts[1] === "hot" && parts[2] === "search" && req.method === "POST") return await hotSearch(req, env, c);
+      if (parts[1] === "hot" && parts[2] === "rank" && req.method === "POST") return await hotRank(req, env, c);
       if (parts[1] === "pay" && parts[2] === "create" && req.method === "POST") return await createOrder(req, env, c, url);
       if (parts[1] === "pay" && parts[2] === "proof" && req.method === "POST") return await submitProof(req, env, c);
       if (parts[1] === "pay" && parts[2] === "orders") {
