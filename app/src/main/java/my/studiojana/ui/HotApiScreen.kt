@@ -132,6 +132,13 @@ fun HotApiScreen() {
                 if (on == false) {
                     Text("Carian pantas belum diaktifkan admin. Guna 📱 Mod telefon.", color = Brand.Orange, fontSize = 13.sp)
                 }
+                if (keywords.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        keywords.forEach { k ->
+                            FilterChip(current == k, { q = k; search(k) }, { Text(k) }, enabled = on != false)
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         q, { q = it }, Modifier.weight(1f),
@@ -141,13 +148,6 @@ fun HotApiScreen() {
                     )
                     Spacer(Modifier.width(8.dp))
                     GradientButton("Cari", enabled = !busy && q.isNotBlank() && on != false, onClick = { search(q) }, modifier = Modifier.width(92.dp))
-                }
-                if (keywords.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        keywords.forEach { k ->
-                            FilterChip(current == k, { q = k; search(k) }, { Text(k) }, enabled = on != false)
-                        }
-                    }
                 }
                 if (current.isNotBlank() && products.isNotEmpty()) {
                     Text(
