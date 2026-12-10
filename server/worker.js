@@ -59,7 +59,7 @@ const DEFAULTS = {
   tng_on: "0",
   // Produk hot (Scrapier TikTok Shop)
   nxs_key: "", hot_provider: "scrapier", rank_on: "0",
-  rank_categories: "Home Supplies|Home Supplies|kotak simpanan,rak simpanan,penyangkut baju,bakul\nKitchenware|Kitchenware|periuk,kuali,bekas makanan,pisau dapur\nTextiles & Soft Furnishings|Textiles & Soft Furnishings|cadar,sarung sofa,langsir,toto,bantal\nHousehold Appliances|Household Appliances|air fryer,blender,vacuum,kipas\nFurniture|Furniture|katil,almari,meja,rak buku,sofa\nHome Improvement\nBeauty & Personal Care\nWomenswear & Underwear\nMuslim Fashion\nMenswear & Underwear\nFashion Accessories\nShoes\nPhones & Electronics\nFood & Beverages\nHealth\nBaby & Maternity\nToys & Hobbies\nSports & Outdoor\nPet Supplies\nAutomotive & Motorcycle",
+  rank_categories: "Furniture|Furniture|katil,almari,meja,rak buku,sofa\nFurniture > Indoor Furniture|Indoor Furniture|almari,kabinet,sofa,katil\nFurniture > Beds|Beds|katil,rangka katil,katil besi\nFurniture > Tables & Desks|Tables & Desks|meja,meja makan,meja belajar\nFurniture > Chairs|Chairs|kerusi,kerusi makan,kerusi lipat\nFurniture > Shelves & Racks|Shelves & Racks|rak,rak kasut,rak dapur\nHome Supplies|Home Supplies|kotak simpanan,rak simpanan,penyangkut baju,bakul\nHome Supplies > Home Organizers|Home Organizers|kotak simpanan,bekas simpanan,penyangkut baju\nHome Supplies > Bathroom Supplies|Bathroom Supplies|rak bilik air,aksesori bilik air,tikar bilik air\nHome Supplies > Home Decor|Home Decor|hiasan rumah,bunga hiasan,jam dinding\nHome Supplies > Household Cleaning|Household Cleaning|mop,penyapu,pencuci\nKitchenware|Kitchenware|periuk,kuali,bekas makanan,pisau dapur\nKitchenware > Cookware|Cookware|periuk,kuali,periuk tekanan\nKitchenware > Kitchen Utensils & Gadgets|Kitchen Utensils & Gadgets|senduk,pisau dapur,pemotong sayur\nKitchenware > Tableware|Tableware|pinggan,mangkuk,set pinggan\nKitchenware > Drinkware|Drinkware|botol air,tumbler,cawan\nTextiles & Soft Furnishings|Textiles & Soft Furnishings|cadar,sarung sofa,langsir,toto,bantal\nTextiles & Soft Furnishings > Bedding|Bedding|cadar,selimut,comforter,toto\nTextiles & Soft Furnishings > Curtains|Curtains|langsir,curtain\nTextiles & Soft Furnishings > Cushions & Pillows|Cushions & Pillows|bantal,sarung kusyen,bantal peluk\nTextiles & Soft Furnishings > Sofa Covers|Sofa Covers|sarung sofa,cover sofa\nHousehold Appliances|Household Appliances|air fryer,blender,vacuum,kipas\nHousehold Appliances > Kitchen Appliances|Kitchen Appliances|air fryer,blender,periuk nasi,ketuhar\nHousehold Appliances > Cleaning Appliances|Cleaning Appliances|vacuum,robot vacuum,steam mop\nHousehold Appliances > Fans & Cooling|Fans & Cooling|kipas,air cooler\nHome Improvement\nBeauty & Personal Care\nWomenswear & Underwear\nMuslim Fashion\nMenswear & Underwear\nFashion Accessories\nShoes\nPhones & Electronics\nFood & Beverages\nHealth\nBaby & Maternity\nToys & Hobbies\nSports & Outdoor\nPet Supplies\nAutomotive & Motorcycle",
   scr_key: "", hot_on: "0", hot_country: "MY", hot_cache_hours: "6", hot_daily: "30",
   hot_keywords: "sarung sofa\ntilam\ncadar\nlangsir\nperabot rumah\nperalatan dapur\nbekas makanan\nrak simpanan",
   // Mesej siaran
@@ -74,7 +74,7 @@ let schemaOk = false;
 async function ensureSchema(env) {
   if (schemaOk) return;
   const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
-  if (v && +v.v >= 7) { schemaOk = true; return; }
+  if (v && +v.v >= 8) { schemaOk = true; return; }
   const cols = [
     "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
     "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
@@ -100,9 +100,9 @@ async function ensureSchema(env) {
   ];
   for (const q of stmts) await env.DB.prepare(q).run();
   try { await env.DB.prepare("ALTER TABLE packages ADD COLUMN discount INTEGER NOT NULL DEFAULT 0").run(); } catch (_) {}
-  // v6/v7: kategori ranking ditukar kepada nama rasmi TikTok Shop (English) + kata kunci BM
+  // v6–v8: kategori ranking rasmi TikTok Shop (English) + sub-kategori + kata kunci BM
   await env.DB.prepare("DELETE FROM settings WHERE k = 'rank_categories'").run();
-  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '7') ON CONFLICT(k) DO UPDATE SET v = '7'").run();
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '8') ON CONFLICT(k) DO UPDATE SET v = '8'").run();
   schemaOk = true;
 }
 
@@ -634,10 +634,11 @@ function mapProduct(p) {
 const NEXSCOPE = "https://api.nexscope.ai/api/skill-api/v1/skills/";
 
 function rankCategories(s) {
-  return String(s.rank_categories || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 40).map((x) => {
-    const [label, en, kw] = x.split("|").map((y) => y.trim());
+  return String(s.rank_categories || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 120).map((x) => {
+    const [name, en, kw] = x.split("|").map((y) => y.trim());
+    const [parent, sub] = name.includes(">") ? name.split(">").map((y) => y.trim()) : ["", name];
     return {
-      label, value: en || label,
+      label: sub, parent, value: en || sub,
       keywords: String(kw || "").split(",").map((k) => k.trim()).filter(Boolean).slice(0, 5),
     };
   });
@@ -1273,7 +1274,7 @@ export default {
         return json({
           ok: true, on: searchOn, keywords: hotKeywords(s), country: s.hot_country,
           rank_on: s.rank_on === "1" && !!s.nxs_key,
-          categories: rankCategories(s).map((c) => ({ label: c.label, value: c.value })),
+          categories: rankCategories(s).map((c) => ({ label: c.label, value: c.value, parent: c.parent })),
         });
       }
       if (parts[1] === "packages") {

@@ -104,7 +104,8 @@ data class HotProduct(
 )
 
 data class HotResult(val products: List<HotProduct>, val nextCursor: String, val at: Long, val cached: Boolean)
-data class HotConfig(val on: Boolean, val keywords: List<String>, val rankOn: Boolean, val categories: List<Pair<String, String>>)
+data class HotCat(val label: String, val value: String, val parent: String)
+data class HotConfig(val on: Boolean, val keywords: List<String>, val rankOn: Boolean, val categories: List<HotCat>)
 data class HotRank(val products: List<HotProduct>, val hasMore: Boolean, val date: String, val at: Long)
 
 data class PayMethods(val toyyib: Boolean, val tng: Boolean, val sandbox: Boolean)
@@ -303,7 +304,9 @@ object ServerApi {
                 o.optBoolean("on"),
                 if (a == null) emptyList() else List(a.length()) { a.optString(it) },
                 o.optBoolean("rank_on"),
-                if (c == null) emptyList() else List(c.length()) { c.getJSONObject(it).let { j -> j.optString("label") to j.optString("value") } }
+                if (c == null) emptyList() else List(c.length()) {
+                    c.getJSONObject(it).let { j -> HotCat(j.optString("label"), j.optString("value"), j.optString("parent")) }
+                }
             )
         }
     }

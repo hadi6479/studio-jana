@@ -179,6 +179,7 @@ fun HotRankScreen() {
     val signed by ServerApi.activated.collectAsStateWithLifecycle()
     var cfg by remember { mutableStateOf<my.studiojana.net.HotConfig?>(null) }
     var cat by rememberSaveable { mutableStateOf("") }
+    var main by rememberSaveable { mutableStateOf("") }
     var period by rememberSaveable { mutableStateOf("week") }
     var products by remember { mutableStateOf<List<HotProduct>>(emptyList()) }
     var page by remember { mutableStateOf(1) }
@@ -190,7 +191,14 @@ fun HotRankScreen() {
 
     LaunchedEffect(Unit) {
         runCatching { withContext(Dispatchers.IO) { ServerApi.hotConfig() } }
-            .onSuccess { cfg = it; if (cat.isBlank()) cat = it.categories.firstOrNull()?.second.orEmpty() }
+            .onSuccess {
+                cfg = it
+                if (cat.isBlank()) {
+                    val first = it.categories.firstOrNull { c -> c.parent.isBlank() }
+                    main = first?.label.orEmpty()
+                    cat = first?.value.orEmpty()
+                }
+            }
             .onFailure { error = it.message ?: "Gagal" }
     }
 
@@ -232,8 +240,20 @@ fun HotRankScreen() {
                 if (c != null && !c.rankOn) Text("Ranking kategori belum diaktifkan admin.", color = Brand.Orange, fontSize = 13.sp)
                 if (!signed) GradientButton("Log masuk untuk lihat ranking", enabled = true, onClick = { ServerApi.needLogin.value = true })
                 if (c != null && c.categories.isNotEmpty()) {
+                    // kategori utama
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        c.categories.forEach { (label, value) -> FilterChip(cat == value, { cat = value }, { Text(label) }) }
+                        c.categories.filter { it.parent.isBlank() }.forEach { m ->
+                            FilterChip(main == m.label, { main = m.label; cat = m.value }, { Text(m.label) })
+                        }
+                    }
+                    // sub-kategori
+                    val subs = c.categories.filter { it.parent.equals(main, ignoreCase = true) }
+                    if (subs.isNotEmpty()) {
+                        val mainVal = c.categories.firstOrNull { it.parent.isBlank() && it.label == main }?.value ?: main
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(cat == mainVal, { cat = mainVal }, { Text("Semua") })
+                            subs.forEach { sc -> FilterChip(cat == sc.value, { cat = sc.value }, { Text(sc.label) }) }
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -635,8 +635,13 @@ private fun HotAdminSection(run: (suspend () -> Unit) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan 🏆 Ranking kategori", Modifier.weight(1f)); Switch(rankOn, { rankOn = it }) }
     OutlinedTextField(
         cats, { cats = it }, Modifier.fillMaxWidth(), minLines = 4,
-        label = { Text("Kategori ranking (Label|English)") },
-        supportingText = { Text("Satu setiap baris. Contoh: Rumah & dapur|Home Supplies. Nama selepas | mesti nama kategori TikTok dalam English.") }
+        label = { Text("Kategori ranking") },
+        supportingText = {
+            Text(
+                "Satu setiap baris: Nama|Kategori TikTok (English)|kata kunci BM. Sub-kategori: Furniture > Beds|Beds|katil,rangka katil. " +
+                    "Kata kunci BM dipakai bila Nexscope tak kenal kategori."
+            )
+        }
     )
     HorizontalDivider()
     Text("Carian kata kunci (🔎 Carian)", style = MaterialTheme.typography.titleSmall)
