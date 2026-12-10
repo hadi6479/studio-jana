@@ -59,7 +59,7 @@ const DEFAULTS = {
   tng_on: "0",
   // Produk hot (Scrapier TikTok Shop)
   nxs_key: "", hot_provider: "scrapier", rank_on: "0",
-  rank_categories: "Rumah & dapur|Home Supplies\nPeralatan dapur|Kitchenware\nPerabot|Furniture\nTekstil & cadar|Textiles & Soft Furnishings\nPerkakas elektrik rumah|Household Appliances\nKecantikan|Beauty & Personal Care\nFesyen wanita|Womenswear & Underwear\nMakanan & minuman|Food & Beverages\nTelefon & elektronik|Phones & Electronics",
+  rank_categories: "Home Supplies\nKitchenware\nTextiles & Soft Furnishings\nHousehold Appliances\nFurniture\nHome Improvement\nBeauty & Personal Care\nWomenswear & Underwear\nMuslim Fashion\nMenswear & Underwear\nFashion Accessories\nShoes\nPhones & Electronics\nFood & Beverages\nHealth\nBaby & Maternity\nToys & Hobbies\nSports & Outdoor\nPet Supplies\nAutomotive & Motorcycle",
   scr_key: "", hot_on: "0", hot_country: "MY", hot_cache_hours: "6", hot_daily: "30",
   hot_keywords: "sarung sofa\ntilam\ncadar\nlangsir\nperabot rumah\nperalatan dapur\nbekas makanan\nrak simpanan",
   // Mesej siaran
@@ -74,7 +74,7 @@ let schemaOk = false;
 async function ensureSchema(env) {
   if (schemaOk) return;
   const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
-  if (v && +v.v >= 5) { schemaOk = true; return; }
+  if (v && +v.v >= 6) { schemaOk = true; return; }
   const cols = [
     "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
     "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
@@ -100,7 +100,9 @@ async function ensureSchema(env) {
   ];
   for (const q of stmts) await env.DB.prepare(q).run();
   try { await env.DB.prepare("ALTER TABLE packages ADD COLUMN discount INTEGER NOT NULL DEFAULT 0").run(); } catch (_) {}
-  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '5') ON CONFLICT(k) DO UPDATE SET v = '5'").run();
+  // v6: kategori ranking ditukar kepada nama rasmi TikTok Shop (English)
+  await env.DB.prepare("DELETE FROM settings WHERE k = 'rank_categories'").run();
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '6') ON CONFLICT(k) DO UPDATE SET v = '6'").run();
   schemaOk = true;
 }
 
@@ -747,22 +749,32 @@ async function hotRank(req, env, c) {
     if (hit) return json({ ok: true, cached: true, ...hit });
     const lim = await hotLimitCheck(env, s, c);
     if (lim.blocked) return lim.blocked;
-    let res;
+    let res, fallback = false;
     try {
       res = await nexscope(s, "tiktok-top-selling-products", {
         region, dateInfo, page, pageSize: 10, orderby: { field: "units_sold", order: "desc" },
         ...(category ? { category } : {}),
       });
     } catch (e) {
-      return err(502, e.message);
+      // kategori tidak dikenali -> cari produk laris guna nama kategori sebagai kata kunci
+      if (!category || !/category/i.test(e.message)) return err(502, e.message);
+      try {
+        res = await nexscope(s, "tiktok-product-discovery", {
+          keyword: category.replace(/&/g, " ").replace(/\s+/g, " ").trim(), region, isTopSelling: true,
+          orderField: "day7_units_sold", page, pageSize: 10,
+        });
+        fallback = true;
+      } catch (e2) {
+        return err(502, e2.message);
+      }
     }
     await lim.count();
     // data tempoh semasa mungkin belum siap — cuba tempoh sebelumnya sekali
-    if (!res.products.length && page === 1 && back === 0) continue;
+    if (!res.products.length && page === 1 && back === 0 && !fallback) continue;
     const out = {
-      at: Date.now(), period, date: dateInfo.value, category, page,
+      at: Date.now(), period, date: fallback ? "7 hari" : dateInfo.value, category, page, fallback,
       has_more: res.totalPage ? page < res.totalPage : res.products.length >= 10,
-      products: res.products.map((p) => mapNx(p, soldKey)).filter((p) => p.name),
+      products: res.products.map((p) => mapNx(p, fallback ? "totalSale7dCnt" : soldKey)).filter((p) => p.name),
     };
     await cachePut(env, key, out);
     return json({ ok: true, cached: false, ...out });
