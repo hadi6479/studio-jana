@@ -96,6 +96,14 @@ data class Package(
     }
 }
 
+/** Produk TikTok Shop dari carian hot (Scrapier). */
+data class HotProduct(
+    val id: String, val name: String, val price: Double?, val orig: Double?, val off: String,
+    val sold: Long, val rating: Double?, val reviews: Long, val img: String, val url: String, val seller: String,
+)
+
+data class HotResult(val products: List<HotProduct>, val nextCursor: String, val at: Long, val cached: Boolean)
+
 data class PayMethods(val toyyib: Boolean, val tng: Boolean, val sandbox: Boolean)
 data class OrderStart(val id: String, val method: String, val amount: Int, val payUrl: String, val qrUrl: String)
 data class Order(
@@ -279,6 +287,32 @@ object ServerApi {
         val o = postJson("/v1/redeem", JSONObject().put("code", code.trim().uppercase()))
         o.optJSONObject("account")?.let { account.value = Account.from(it) }
         return o.optString("message")
+    }
+
+    // ---------- produk hot ----------
+
+    /** (aktif?, senarai kata kunci admin) */
+    fun hotKeywords(): Pair<Boolean, List<String>> {
+        http.newCall(Request.Builder().url("$BASE/v1/hot/keywords").get().build()).execute().use { r ->
+            val o = JSONObject(r.body?.string().orEmpty())
+            val a = o.optJSONArray("keywords")
+            return o.optBoolean("on") to (if (a == null) emptyList() else List(a.length()) { a.optString(it) })
+        }
+    }
+
+    fun hotSearch(q: String, cursor: String = ""): HotResult {
+        val o = postJson("/v1/hot/search", JSONObject().put("q", q).put("cursor", cursor))
+        val a = o.optJSONArray("products")
+        fun d(j: JSONObject, k: String): Double? = if (j.isNull(k) || !j.has(k)) null else j.optDouble(k).takeIf { !it.isNaN() }
+        val list = if (a == null) emptyList() else List(a.length()) {
+            val p = a.getJSONObject(it)
+            HotProduct(
+                p.optString("id"), p.optString("name"), d(p, "price"), d(p, "orig"),
+                if (p.isNull("off")) "" else p.optString("off"), p.optLong("sold"), d(p, "rating"),
+                p.optLong("reviews"), p.optString("img"), p.optString("url"), p.optString("seller")
+            )
+        }
+        return HotResult(list, o.optString("next_cursor"), o.optLong("at"), o.optBoolean("cached"))
     }
 
     // ---------- pakej & bayaran ----------

@@ -57,6 +57,9 @@ const DEFAULTS = {
   // Bayaran
   ty_key: "", ty_cat: "", ty_sandbox: "0", ty_qr: "1", ty_fee_customer: "0", ty_email: "", ty_on: "0",
   tng_on: "0",
+  // Produk hot (Scrapier TikTok Shop)
+  scr_key: "", hot_on: "0", hot_country: "MY", hot_cache_hours: "6", hot_daily: "30",
+  hot_keywords: "sarung sofa\ntilam\ncadar\nlangsir\nperabot rumah\nperalatan dapur\nbekas makanan\nrak simpanan",
   // Mesej siaran
   bc_id: "0", bc_on: "0", bc_title: "", bc_text: "", bc_btn_label: "", bc_btn_link: "",
 };
@@ -597,6 +600,84 @@ async function blobResponse(env, k) {
   return new Response(bin, { headers: { "content-type": m[1], "cache-control": "no-store" } });
 }
 
+// ---------- produk hot (Scrapier) ----------
+
+const SCRAPIER = "https://proxy.scrapier.io/api/v2/tiktok-shop-search/";
+
+function hotKeywords(s) {
+  return String(s.hot_keywords || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 40);
+}
+
+function mapProduct(p) {
+  const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+  return {
+    id: String(p.product_id || ""),
+    name: String(p.product_name || p.product_title || ""),
+    price: num(p.real_price) ?? num(p.min_price),
+    orig: num(p.original_price),
+    off: p.off ?? null,
+    sold: num(p.total_sale_cnt) ?? 0,
+    rating: num(p.product_rating),
+    reviews: num(p.review_count) ?? 0,
+    img: String(p.cover_url || ""),
+    url: String(p.product_url || ""),
+    seller: typeof p.seller === "object" && p.seller ? String(p.seller.name || p.seller.seller_name || "") : String(p.seller || ""),
+  };
+}
+
+async function hotSearch(req, env, c) {
+  const s = await settings(env);
+  if (s.hot_on !== "1" || !s.scr_key) return err(503, "Carian produk hot belum diaktifkan admin");
+  const b = await req.json().catch(() => ({}));
+  const q = String(b.q || "").trim().slice(0, 80);
+  const cursor = String(b.cursor || "");
+  if (!q && !cursor) return err(400, "Masukkan kata kunci");
+  const country = /^[A-Z]{2}$/.test(s.hot_country) ? s.hot_country : "MY";
+  const key = "hot:" + country + ":" + q.toLowerCase() + ":" + (cursor ? cursor.slice(0, 200) : "p1");
+  const ttl = Math.max(parseFloat(s.hot_cache_hours) || 0, 0) * 3600000;
+  if (ttl > 0) {
+    const hit = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(key).first();
+    if (hit) {
+      const o = JSON.parse(hit.v);
+      if (Date.now() - o.at < ttl) return json({ ok: true, cached: true, ...o });
+    }
+  }
+  // had carian baharu (tanpa cache) setiap user sehari — jimat kredit Scrapier
+  const limit = parseInt(s.hot_daily) || 0;
+  const ck = "hotcnt:" + c.code + ":" + today();
+  if (limit > 0) {
+    const r = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(ck).first();
+    if (r && +r.v >= limit) return err(429, `Had carian hari ini (${limit}) sudah dicapai. Cuba kata kunci yang sudah dicari, atau esok.`);
+  }
+  const body = cursor ? { cursor } : { queries: q, country_code: country, order: "total_sale_nd_cnt" };
+  let r;
+  try {
+    r = await fetch(SCRAPIER, {
+      method: "POST",
+      headers: { "x-api-key": s.scr_key, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    return err(502, "Tidak dapat hubungi Scrapier");
+  }
+  const text = await r.text();
+  let o = {};
+  try { o = JSON.parse(text); } catch (_) {}
+  if (!r.ok) {
+    if (r.status === 402) return err(502, "Kredit Scrapier admin sudah habis. Hubungi admin.");
+    if (r.status === 401 || r.status === 403) return err(502, "API key Scrapier tidak sah. Hubungi admin.");
+    return err(502, "Scrapier: " + (o.detail || o.error || o.message || text.slice(0, 120)));
+  }
+  const data = o.data && typeof o.data === "object" ? o.data : {};
+  const list = Array.isArray(data.products) ? data.products : [];
+  const out = { q, at: Date.now(), products: list.map(mapProduct).filter((p) => p.name), next_cursor: data.next_cursor || "" };
+  await env.DB.prepare("INSERT INTO blobs(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(key, JSON.stringify(out)).run();
+  if (limit > 0) {
+    await env.DB.prepare("INSERT INTO blobs(k, v) VALUES(?, '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1").bind(ck).run();
+  }
+  return json({ ok: true, cached: false, ...out });
+}
+
 /** Tebus kupon (kod admin yang belum diguna) ke dalam akaun yang sedang log masuk. */
 async function redeem(req, env, c) {
   const b = await req.json().catch(() => ({}));
@@ -746,12 +827,12 @@ async function admin(req, env, url, parts) {
   if (what === "settings") {
     if (req.method === "POST") {
       const b = await req.json().catch(() => ({}));
-      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model", "ty_key", "ty_cat",
+      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model", "ty_key", "ty_cat", "scr_key", "hot_country", "hot_cache_hours", "hot_daily",
         "spin_limit", "earn_wait", "p_one", "p_five", "signup_coins"]) {
         if (b[k] !== undefined && String(b[k]).trim() !== "") await setSetting(env, k, String(b[k]).trim());
       }
       // medan yang boleh dikosongkan
-      for (const k of ["telegram", "whatsapp", "earn_links", "ty_email", "ty_sandbox", "ty_qr", "ty_fee_customer", "ty_on", "tng_on"]) {
+      for (const k of ["telegram", "whatsapp", "earn_links", "ty_email", "ty_sandbox", "ty_qr", "ty_fee_customer", "ty_on", "tng_on", "hot_on", "hot_keywords"]) {
         if (b[k] !== undefined) await setSetting(env, k, String(b[k]).trim());
       }
       return json({ ok: true });
@@ -766,6 +847,8 @@ async function admin(req, env, url, parts) {
       ty_key: mask(s.ty_key), ty_cat: s.ty_cat, ty_email: s.ty_email, ty_sandbox: s.ty_sandbox === "1", ty_qr: s.ty_qr === "1",
       ty_fee_customer: s.ty_fee_customer === "1", ty_on: s.ty_on === "1", tng_on: s.tng_on === "1",
       callback_url: `${url.origin}/v1/pay/callback`,
+      scr_key: mask(s.scr_key), hot_on: s.hot_on === "1", hot_country: s.hot_country, hot_cache_hours: +s.hot_cache_hours,
+      hot_daily: +s.hot_daily, hot_keywords: s.hot_keywords,
       bc_on: s.bc_on === "1", bc_title: s.bc_title, bc_text: s.bc_text, bc_btn_label: s.bc_btn_label, bc_btn_link: s.bc_btn_link,
     });
   }
@@ -964,6 +1047,10 @@ export default {
       if (parts[1] === "signup" && req.method === "POST") return await signup(req, env);
       if (parts[1] === "login" && req.method === "POST") return await login(req, env);
       if (parts[1] === "contact" || parts[1] === "config") return json(publicConfig(await settings(env)));
+      if (parts[1] === "hot" && parts[2] === "keywords") {
+        const s = await settings(env);
+        return json({ ok: true, on: s.hot_on === "1" && !!s.scr_key, keywords: hotKeywords(s), country: s.hot_country });
+      }
       if (parts[1] === "packages") {
         const s = await settings(env);
         return json({ ok: true, packages: await listPackages(env, false), methods: payMethods(s) });
@@ -982,6 +1069,7 @@ export default {
       if (parts[1] === "history") return await history(env, c);
       if (parts[1] === "redeem" && req.method === "POST") return await redeem(req, env, c);
       if (parts[1] === "phone" && req.method === "POST") return await setPhone(req, env, c);
+      if (parts[1] === "hot" && parts[2] === "search" && req.method === "POST") return await hotSearch(req, env, c);
       if (parts[1] === "pay" && parts[2] === "create" && req.method === "POST") return await createOrder(req, env, c, url);
       if (parts[1] === "pay" && parts[2] === "proof" && req.method === "POST") return await submitProof(req, env, c);
       if (parts[1] === "pay" && parts[2] === "orders") {

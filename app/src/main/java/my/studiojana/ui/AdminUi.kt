@@ -134,6 +134,7 @@ fun AdminPanel() {
                 FilterChip(section == "orders", { section = "orders" }, { Text("🧾 Pesanan") })
                 FilterChip(section == "pay", { section = "pay" }, { Text("💳 Pakej & bayaran") })
                 FilterChip(section == "earn", { section = "earn" }, { Text("🎡 Earn") })
+                FilterChip(section == "hot", { section = "hot" }, { Text("🔥 Produk hot") })
                 FilterChip(section == "bc", { section = "bc" }, { Text("📢 Siaran") })
                 FilterChip(section == "server", { section = "server" }, { Text("API & kos") })
                 FilterChip(section == "pw", { section = "pw" }, { Text("Kata laluan") })
@@ -143,6 +144,7 @@ fun AdminPanel() {
                 "stats" -> StatsSection(::run)
                 "codes" -> CodesSection(::run)
                 "earn" -> EarnSection(::run)
+                "hot" -> HotAdminSection(::run)
                 "orders" -> OrdersSection(::run)
                 "pay" -> PaySection(::run)
                 "bc" -> BroadcastSection(::run)
@@ -594,6 +596,60 @@ private fun BroadcastSection(run: (suspend () -> Unit) -> Unit) {
             Toast.makeText(ctx, if (on) "Mesej dihantar kepada semua user" else "Popup dimatikan", Toast.LENGTH_SHORT).show()
         }
     }) { Text(if (on) "📢 Hantar kepada semua" else "Simpan") }
+}
+
+@Composable
+private fun HotAdminSection(run: (suspend () -> Unit) -> Unit) {
+    val ctx = LocalContext.current
+    var cur by remember { mutableStateOf<JSONObject?>(null) }
+    var on by remember { mutableStateOf(false) }
+    var key by remember { mutableStateOf("") }
+    var country by remember { mutableStateOf("MY") }
+    var cache by remember { mutableStateOf("6") }
+    var daily by remember { mutableStateOf("30") }
+    var kws by remember { mutableStateOf("") }
+    var reload by remember { mutableStateOf(0) }
+    LaunchedEffect(reload) {
+        run {
+            val o = withContext(Dispatchers.IO) { ServerApi.adminGet("/settings") }
+            cur = o
+            on = o.optBoolean("hot_on"); country = o.optString("hot_country", "MY")
+            cache = o.optInt("hot_cache_hours", 6).toString(); daily = o.optInt("hot_daily", 30).toString()
+            kws = o.optString("hot_keywords")
+        }
+    }
+    Text("Carian pantas produk hot TikTok Shop melalui Scrapier (scrapier.io). Setiap carian baharu guna kredit Scrapier; hasil disimpan (cache) supaya user lain tak guna kredit lagi.", style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) { Text("Aktifkan carian pantas", Modifier.weight(1f)); Switch(on, { on = it }) }
+    OutlinedTextField(
+        key, { key = it.trim() }, Modifier.fillMaxWidth(), label = { Text("API key Scrapier (sk_live_…)") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        supportingText = { Text(cur?.optString("scr_key")?.takeIf { it.isNotBlank() }?.let { "🔒 Tersimpan ($it) — biar kosong untuk kekalkan" } ?: "Belum diisi") }
+    )
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("MY", "SG", "ID", "TH", "PH", "VN").forEach { c -> FilterChip(country == c, { country = c }, { Text(c) }) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NumField("Cache (jam)", cache, Modifier.weight(1f)) { cache = it }
+        NumField("Had carian baharu / user / hari", daily, Modifier.weight(1f)) { daily = it }
+    }
+    OutlinedTextField(
+        kws, { kws = it }, Modifier.fillMaxWidth(), minLines = 4,
+        label = { Text("Kata kunci cadangan (satu setiap baris)") },
+        supportingText = { Text("Dipapar sebagai butang pantas di tab Hot.") }
+    )
+    Button(onClick = {
+        run {
+            withContext(Dispatchers.IO) {
+                ServerApi.adminPost(
+                    "/settings", JSONObject().put("hot_on", if (on) "1" else "0").put("scr_key", key).put("hot_country", country)
+                        .put("hot_cache_hours", cache).put("hot_daily", daily).put("hot_keywords", kws)
+                )
+            }
+            key = ""
+            reload++
+            Toast.makeText(ctx, "Tetapan produk hot disimpan", Toast.LENGTH_SHORT).show()
+        }
+    }) { Text("Simpan") }
 }
 
 @Composable

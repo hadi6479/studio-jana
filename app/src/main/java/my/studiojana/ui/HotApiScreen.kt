@@ -1,0 +1,229 @@
+package my.studiojana.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import my.studiojana.net.HotProduct
+import my.studiojana.net.ServerApi
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun soldText(n: Long): String = when {
+    n >= 1_000_000 -> String.format(Locale.US, "%.1fJ", n / 1_000_000.0)
+    n >= 1_000 -> String.format(Locale.US, "%.1fK", n / 1_000.0)
+    else -> n.toString()
+}
+
+private fun rm(v: Double?): String = if (v == null) "" else "RM" + String.format(Locale.US, "%.2f", v)
+
+/** Carian produk hot TikTok Shop Malaysia melalui server (Scrapier), disusun ikut jualan terkini. */
+@Composable
+fun HotApiScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val signed by ServerApi.activated.collectAsStateWithLifecycle()
+    var on by remember { mutableStateOf<Boolean?>(null) }
+    var keywords by remember { mutableStateOf<List<String>>(emptyList()) }
+    var q by rememberSaveable { mutableStateOf("") }
+    var current by rememberSaveable { mutableStateOf("") }
+    var products by remember { mutableStateOf<List<HotProduct>>(emptyList()) }
+    var cursor by remember { mutableStateOf("") }
+    var at by remember { mutableStateOf(0L) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        runCatching { withContext(Dispatchers.IO) { ServerApi.hotKeywords() } }
+            .onSuccess { on = it.first; keywords = it.second }
+            .onFailure { on = false; error = it.message ?: "Gagal" }
+    }
+
+    fun search(term: String, more: Boolean = false) {
+        if (!signed) { ServerApi.needLogin.value = true; return }
+        val t = term.trim()
+        if (t.isBlank() || busy) return
+        focus.clearFocus()
+        busy = true
+        error = ""
+        if (!more) { current = t; products = emptyList(); cursor = "" }
+        scope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { ServerApi.hotSearch(t, if (more) cursor else "") }
+                products = if (more) products + r.products else r.products
+                cursor = r.nextCursor
+                at = r.at
+                if (r.products.isEmpty() && !more) error = "Tiada produk dijumpai untuk \"$t\"."
+            } catch (e: Exception) {
+                error = e.message ?: "Gagal"
+            }
+            busy = false
+        }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Cari produk paling laris di TikTok Shop Malaysia (disusun ikut jualan terkini). Tak perlu buka TikTok.",
+                    fontSize = 12.sp, color = Brand.TextDim
+                )
+                if (on == false) {
+                    Text("Carian pantas belum diaktifkan admin. Guna 📱 Mod telefon.", color = Brand.Orange, fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        q, { q = it }, Modifier.weight(1f),
+                        label = { Text("Kata kunci (cth sarung sofa)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { search(q) })
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    GradientButton("Cari", enabled = !busy && q.isNotBlank() && on != false, onClick = { search(q) })
+                }
+                if (keywords.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        keywords.forEach { k ->
+                            FilterChip(current == k, { q = k; search(k) }, { Text(k) }, enabled = on != false)
+                        }
+                    }
+                }
+                if (current.isNotBlank() && products.isNotEmpty()) {
+                    Text(
+                        "\"$current\" · ${products.size} produk" +
+                            (if (at > 0) " · data ${SimpleDateFormat("d MMM, h:mm a", Locale("ms", "MY")).format(Date(at))}" else ""),
+                        fontSize = 12.sp, color = Brand.TextDim
+                    )
+                }
+                if (error.isNotBlank()) Text(error, color = Brand.Error, fontSize = 13.sp)
+            }
+        }
+        itemsIndexed(products, key = { i, p -> "${p.id}_$i" }) { i, p -> HotApiCard(i + 1, p) }
+        item {
+            when {
+                busy -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                cursor.isNotBlank() && products.isNotEmpty() ->
+                    OutlinedButton(onClick = { search(current, more = true) }, modifier = Modifier.fillMaxWidth()) { Text("Muat lagi") }
+                else -> {}
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun HotApiCard(rank: Int, p: HotProduct) {
+    val ctx = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Brand.Surface)
+            .border(1.dp, Brand.Outline, RoundedCornerShape(18.dp))
+            .clickable(enabled = p.url.isNotBlank()) {
+                runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box {
+            AsyncImage(
+                model = p.img, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).background(Brand.Surface2)
+            )
+            Text(
+                "#$rank", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp,
+                modifier = Modifier.padding(4.dp).clip(RoundedCornerShape(50))
+                    .background(if (rank <= 3) Color(0xFFFE2C55) else Color.Black.copy(alpha = 0.6f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(rm(p.price), color = Color(0xFFFFD54F), fontWeight = FontWeight.Bold)
+                if (p.orig != null && p.price != null && p.orig > p.price) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(rm(p.orig), color = Brand.TextDim, fontSize = 11.sp, textDecoration = TextDecoration.LineThrough)
+                }
+                if (p.off.isNotBlank() && p.off != "0") {
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (p.off.endsWith("%")) "-${p.off}" else "-${p.off}%", color = Color(0xFFFE2C55), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Text(
+                "🔥 ${soldText(p.sold)} terjual" + (p.rating?.let { " · ⭐ " + String.format(Locale.US, "%.1f", it) + " (${soldText(p.reviews)})" } ?: ""),
+                fontSize = 12.sp, color = Color(0xFF34D399)
+            )
+            if (p.seller.isNotBlank()) Text("🏪 ${p.seller}", fontSize = 11.sp, color = Brand.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row {
+                TextButton(onClick = {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(p.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }, enabled = p.url.isNotBlank()) { Text("Buka", fontSize = 12.sp) }
+                TextButton(onClick = {
+                    ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Produk", p.url.ifBlank { p.name }))
+                    Toast.makeText(ctx, "Pautan disalin", Toast.LENGTH_SHORT).show()
+                }) { Text("Salin pautan", fontSize = 12.sp) }
+            }
+        }
+    }
+}

@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,6 +68,23 @@ private val TIKTOK_PKGS = listOf("com.ss.android.ugc.trill", "com.zhiliaoapp.mus
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HotScreen() {
+    var mode by rememberSaveable { mutableStateOf("api") }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilterChip(selected = mode == "api", onClick = { mode = "api" }, label = { Text("🔎 Carian pantas") })
+            FilterChip(selected = mode == "phone", onClick = { mode = "phone" }, label = { Text("📱 Mod telefon") })
+        }
+        Box(Modifier.weight(1f)) {
+            if (mode == "api") HotApiScreen() else HotPhoneScreen()
+        }
+    }
+}
+
+@Composable
+private fun HotPhoneScreen() {
     val ctx = LocalContext.current
     val items by HotStore.items.collectAsStateWithLifecycle()
     val status by HotStore.status.collectAsStateWithLifecycle()
