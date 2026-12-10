@@ -124,6 +124,38 @@ object GeminiApi {
         return "$template \"$out\""
     }
 
+    /** Satu segmen sari kata (saat, relatif kepada audio yang dihantar). */
+    data class Segment(val start: Double, val end: Double, val text: String)
+
+    /** Transkrip audio (m4a) kepada segmen sari kata pendek. */
+    fun transcribe(audio: File, lang: String = "ikut bahasa yang dituturkan"): List<Segment> {
+        val parts = JSONArray()
+            .put(
+                JSONObject().put(
+                    "inlineData",
+                    JSONObject().put("mimeType", "audio/mp4")
+                        .put("data", Base64.encodeToString(audio.readBytes(), Base64.NO_WRAP))
+                )
+            )
+            .put(
+                JSONObject().put(
+                    "text",
+                    "Transkripsikan semua percakapan dalam audio ini untuk sari kata video ($lang). " +
+                        "Pecahkan kepada segmen pendek (maksimum 6 perkataan setiap segmen) dengan masa yang tepat. " +
+                        "Pulangkan JSON sahaja dalam bentuk: [{\"start\": saat, \"end\": saat, \"text\": \"...\"}]. " +
+                        "Masa dalam saat (perpuluhan). Jangan tambah teks lain. Jika tiada percakapan, pulangkan []."
+                )
+            )
+        val res = call("", request(parts, JSONObject().put("responseMimeType", "application/json").put("temperature", 0.1)))
+        var t = textOf(res).trim()
+        t = t.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val arr = try { JSONArray(t) } catch (e: Exception) { JSONObject(t).optJSONArray("segments") ?: JSONArray() }
+        return List(arr.length()) {
+            val o = arr.getJSONObject(it)
+            Segment(o.optDouble("start", 0.0), o.optDouble("end", 0.0), o.optString("text").trim())
+        }.filter { it.text.isNotBlank() && it.end > it.start }
+    }
+
     /** Jana satu gambar. Pulangkan (bytes, mimeType). */
     /**
      * Caption TikTok mesra SEO + hashtag, ikut gambar produk dan skrip video.

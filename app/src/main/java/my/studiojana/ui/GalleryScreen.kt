@@ -90,6 +90,7 @@ fun GalleryScreen(all: List<MediaItem>) {
     var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<MediaItem?>(null) }
     var deleteMany by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var editing by remember { mutableStateOf<MediaItem?>(null) }
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -205,9 +206,11 @@ fun GalleryScreen(all: List<MediaItem>) {
             onClose = { viewingId = null },
             onDelete = { toDelete = viewing },
             onSave = { saveAll(listOf(viewing)) },
-            onTikTok = { if (sendToTikTokDrafts(ctx, listOf(viewing.id))) viewingId = null }
+            onTikTok = { if (sendToTikTokDrafts(ctx, listOf(viewing.id))) viewingId = null },
+            onEdit = { editing = viewing; viewingId = null }
         )
     }
+    editing?.let { e -> VideoEditorDialog(e) { editing = null } }
 
     deleteMany?.let { items ->
         AlertDialog(
@@ -436,6 +439,7 @@ private fun Viewer(
     onDelete: () -> Unit,
     onSave: () -> Unit,
     onTikTok: () -> Unit,
+    onEdit: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -489,6 +493,7 @@ private fun Viewer(
                             color = Brand.Cyan
                         )
                     }
+                    if (item.isVideo) TextButton(onClick = onEdit) { Text("✂️ Edit", color = Color.White) }
                     TextButton(onClick = { share(ctx, item) }) {
                         Icon(Icons.Default.Share, null, tint = Color.White)
                         Text(" Kongsi", color = Color.White)
