@@ -602,7 +602,7 @@ async function blobResponse(env, k) {
 
 // ---------- produk hot (Scrapier) ----------
 
-const SCRAPIER = "https://proxy.scrapier.io/api/v2/tiktok-shop-search/";
+const SCRAPIER = "https://api.scrapier.io/api/v2/tiktok-shop-search/";
 
 function hotKeywords(s) {
   return String(s.hot_keywords || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 40);
@@ -649,24 +649,31 @@ async function hotSearch(req, env, c) {
     const r = await env.DB.prepare("SELECT v FROM blobs WHERE k = ?").bind(ck).first();
     if (r && +r.v >= limit) return err(429, `Had carian hari ini (${limit}) sudah dicapai. Cuba kata kunci yang sudah dicari, atau esok.`);
   }
-  const body = cursor ? { cursor } : { queries: q, country_code: country, order: "total_sale_nd_cnt" };
-  let r;
-  try {
-    r = await fetch(SCRAPIER, {
-      method: "POST",
-      headers: { "x-api-key": s.scr_key, "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(body),
-    });
-  } catch (e) {
-    return err(502, "Tidak dapat hubungi Scrapier");
+  const params = new URLSearchParams(cursor ? { cursor, country_code: country } : { queries: q, country_code: country, order: "total_sale_nd_cnt" });
+  // 5xx / 429 = gangguan sementara di pihak Scrapier — cuba semula dengan jeda (tidak dicaj)
+  let r = null, text = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      r = await fetch(SCRAPIER + "?" + params.toString(), {
+        method: "GET",
+        headers: { "X-API-Key": s.scr_key, accept: "application/json" },
+      });
+      text = await r.text();
+    } catch (e) {
+      r = null;
+      text = "";
+    }
+    if (r && r.status < 500 && r.status !== 429) break;
+    if (attempt < 2) await new Promise((res) => setTimeout(res, 2000 * (attempt + 1)));
   }
-  const text = await r.text();
+  if (!r) return err(502, "Tidak dapat hubungi Scrapier. Cuba lagi sebentar.");
   let o = {};
   try { o = JSON.parse(text); } catch (_) {}
   if (!r.ok) {
     if (r.status === 402) return err(502, "Kredit Scrapier admin sudah habis. Hubungi admin.");
     if (r.status === 401 || r.status === 403) return err(502, "API key Scrapier tidak sah. Hubungi admin.");
-    return err(502, "Scrapier: " + (o.detail || o.error || o.message || text.slice(0, 120)));
+    if (r.status >= 500 || r.status === 429) return err(502, `Scrapier sedang sibuk / gangguan (${r.status}). Cuba lagi sebentar.`);
+    return err(502, "Scrapier: " + (o.detail || (o.error && (o.error.message || o.error)) || o.message || text.slice(0, 120)));
   }
   const data = o.data && typeof o.data === "object" ? o.data : {};
   const list = Array.isArray(data.products) ? data.products : [];

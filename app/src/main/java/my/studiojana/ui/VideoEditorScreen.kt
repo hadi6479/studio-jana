@@ -238,7 +238,7 @@ fun VideoEditorDialog(item: MediaItem, onClose: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { if (dirty) askLeave = true else onClose() }) { Icon(Icons.Default.Close, "Tutup", tint = Color.White) }
                 Text("Edit Video", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                GradientButton("Simpan", enabled = exporting == null, onClick = { saveAsk = true })
+                GradientButton("Simpan", enabled = exporting == null, onClick = { saveAsk = true }, modifier = Modifier.width(104.dp))
             }
             // ---- pratonton ----
             val (ow, oh) = VideoEdit.outputSize(src, spec)

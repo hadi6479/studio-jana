@@ -504,7 +504,7 @@ private fun LinkViewer(url: String, wait: Int, onDone: (Boolean) -> Unit) {
                     )
                     Text(Uri.parse(url).host.orEmpty(), fontSize = 11.sp, color = Brand.TextDim)
                 }
-                if (ready) GradientButton("Tuntut", enabled = true, onClick = { onDone(true) })
+                if (ready) GradientButton("Tuntut", enabled = true, onClick = { onDone(true) }, modifier = Modifier.width(110.dp))
             }
             LinearProgressIndicator(
                 progress = { if (!loaded) progress else 1f - left.toFloat() / wait.coerceAtLeast(1) },
