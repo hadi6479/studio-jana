@@ -59,7 +59,7 @@ const DEFAULTS = {
   tng_on: "0",
   // Produk hot (Scrapier TikTok Shop)
   nxs_key: "", hot_provider: "scrapier", rank_on: "0",
-  rank_categories: "Home Supplies\nKitchenware\nTextiles & Soft Furnishings\nHousehold Appliances\nFurniture\nHome Improvement\nBeauty & Personal Care\nWomenswear & Underwear\nMuslim Fashion\nMenswear & Underwear\nFashion Accessories\nShoes\nPhones & Electronics\nFood & Beverages\nHealth\nBaby & Maternity\nToys & Hobbies\nSports & Outdoor\nPet Supplies\nAutomotive & Motorcycle",
+  rank_categories: "Home Supplies|Home Supplies|kotak simpanan,rak simpanan,penyangkut baju,bakul\nKitchenware|Kitchenware|periuk,kuali,bekas makanan,pisau dapur\nTextiles & Soft Furnishings|Textiles & Soft Furnishings|cadar,sarung sofa,langsir,toto,bantal\nHousehold Appliances|Household Appliances|air fryer,blender,vacuum,kipas\nFurniture|Furniture|katil,almari,meja,rak buku,sofa\nHome Improvement\nBeauty & Personal Care\nWomenswear & Underwear\nMuslim Fashion\nMenswear & Underwear\nFashion Accessories\nShoes\nPhones & Electronics\nFood & Beverages\nHealth\nBaby & Maternity\nToys & Hobbies\nSports & Outdoor\nPet Supplies\nAutomotive & Motorcycle",
   scr_key: "", hot_on: "0", hot_country: "MY", hot_cache_hours: "6", hot_daily: "30",
   hot_keywords: "sarung sofa\ntilam\ncadar\nlangsir\nperabot rumah\nperalatan dapur\nbekas makanan\nrak simpanan",
   // Mesej siaran
@@ -74,7 +74,7 @@ let schemaOk = false;
 async function ensureSchema(env) {
   if (schemaOk) return;
   const v = await env.DB.prepare("SELECT v FROM settings WHERE k = 'schema_v'").first().catch(() => null);
-  if (v && +v.v >= 6) { schemaOk = true; return; }
+  if (v && +v.v >= 7) { schemaOk = true; return; }
   const cols = [
     "username TEXT", "pw_hash TEXT", "spent_total INTEGER NOT NULL DEFAULT 0",
     "earned_total INTEGER NOT NULL DEFAULT 0", "last_seen INTEGER NOT NULL DEFAULT 0",
@@ -100,9 +100,9 @@ async function ensureSchema(env) {
   ];
   for (const q of stmts) await env.DB.prepare(q).run();
   try { await env.DB.prepare("ALTER TABLE packages ADD COLUMN discount INTEGER NOT NULL DEFAULT 0").run(); } catch (_) {}
-  // v6: kategori ranking ditukar kepada nama rasmi TikTok Shop (English)
+  // v6/v7: kategori ranking ditukar kepada nama rasmi TikTok Shop (English) + kata kunci BM
   await env.DB.prepare("DELETE FROM settings WHERE k = 'rank_categories'").run();
-  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '6') ON CONFLICT(k) DO UPDATE SET v = '6'").run();
+  await env.DB.prepare("INSERT INTO settings(k, v) VALUES('schema_v', '7') ON CONFLICT(k) DO UPDATE SET v = '7'").run();
   schemaOk = true;
 }
 
@@ -635,8 +635,11 @@ const NEXSCOPE = "https://api.nexscope.ai/api/skill-api/v1/skills/";
 
 function rankCategories(s) {
   return String(s.rank_categories || "").split(/\r?\n/).map((x) => x.trim()).filter(Boolean).slice(0, 40).map((x) => {
-    const [label, en] = x.split("|").map((y) => y.trim());
-    return { label, value: en || label };
+    const [label, en, kw] = x.split("|").map((y) => y.trim());
+    return {
+      label, value: en || label,
+      keywords: String(kw || "").split(",").map((k) => k.trim()).filter(Boolean).slice(0, 5),
+    };
   });
 }
 
@@ -756,17 +759,25 @@ async function hotRank(req, env, c) {
         ...(category ? { category } : {}),
       });
     } catch (e) {
-      // kategori tidak dikenali -> cari produk laris guna nama kategori sebagai kata kunci
+      // kategori tidak dikenali -> cari ikut kata kunci BM kategori itu (atau nama kategori), gabung & susun ikut jualan
       if (!category || !/category/i.test(e.message)) return err(502, e.message);
-      try {
-        res = await nexscope(s, "tiktok-product-discovery", {
-          keyword: category.replace(/&/g, " ").replace(/\s+/g, " ").trim(), region, isTopSelling: true,
-          orderField: "day7_units_sold", page, pageSize: 10,
-        });
-        fallback = true;
-      } catch (e2) {
-        return err(502, e2.message);
+      const def = rankCategories(s).find((x) => x.value === category);
+      const kws = def && def.keywords.length ? def.keywords : [category.replace(/&/g, " ").replace(/\s+/g, " ").trim()];
+      const results = await Promise.all(kws.map((kw) =>
+        nexscope(s, "tiktok-product-discovery", { keyword: kw, region, orderField: "day7_units_sold", page, pageSize: 10 })
+          .catch((e2) => ({ error: e2.message, products: [] }))
+      ));
+      const ok = results.filter((x) => !x.error);
+      if (!ok.length) return err(502, results[0].error || e.message);
+      const seen = new Set();
+      const merged = [];
+      for (const r of ok) for (const p of r.products) {
+        const id = String(p.productId || p.title);
+        if (!seen.has(id)) { seen.add(id); merged.push(p); }
       }
+      merged.sort((a, b) => (Number(b.totalSale7dCnt) || 0) - (Number(a.totalSale7dCnt) || 0));
+      res = { products: merged, total: merged.length, totalPage: ok.some((r) => r.products.length >= 10) ? page + 1 : page };
+      fallback = true;
     }
     await lim.count();
     // data tempoh semasa mungkin belum siap — cuba tempoh sebelumnya sekali
@@ -1261,7 +1272,8 @@ export default {
         const searchOn = s.hot_on === "1" && !!(s.hot_provider === "nexscope" ? s.nxs_key : s.scr_key);
         return json({
           ok: true, on: searchOn, keywords: hotKeywords(s), country: s.hot_country,
-          rank_on: s.rank_on === "1" && !!s.nxs_key, categories: rankCategories(s),
+          rank_on: s.rank_on === "1" && !!s.nxs_key,
+          categories: rankCategories(s).map((c) => ({ label: c.label, value: c.value })),
         });
       }
       if (parts[1] === "packages") {
