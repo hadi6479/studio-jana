@@ -302,6 +302,7 @@ private fun RandomPromptsSection(vm: VideoVM) {
             color = MaterialTheme.colorScheme.error
         )
     }
+    val ctxRandom = androidx.compose.ui.platform.LocalContext.current
     val perImage = if (vm.mode == "sfv") vm.count.coerceAtLeast(1) else Int.MAX_VALUE
     vm.randomPrompts.forEachIndexed { i, p ->
         val imgIdx = if (vm.mode == "sfv") i / perImage else 0
@@ -316,14 +317,35 @@ private fun RandomPromptsSection(vm: VideoVM) {
                 )
             }
             Spacer(Modifier.width(8.dp))
-            androidx.compose.material3.OutlinedTextField(
-                value = p,
-                onValueChange = { vm.editRandomPrompt(i, it) },
-                modifier = Modifier.weight(1f),
-                label = { Text("Video ${i + 1}") },
-                textStyle = MaterialTheme.typography.bodySmall,
-                maxLines = 4
-            )
+            Column(Modifier.weight(1f)) {
+                val busyOne = i in vm.regenBusy
+                androidx.compose.material3.OutlinedTextField(
+                    value = p,
+                    onValueChange = { vm.editRandomPrompt(i, it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Video ${i + 1}") },
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    maxLines = 4,
+                    enabled = !busyOne
+                )
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    androidx.compose.material3.TextButton(
+                        onClick = { vm.regenerateOne(i) },
+                        enabled = !busyOne && !vm.randomBusy
+                    ) {
+                        if (busyOne) {
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Menjana…", style = MaterialTheme.typography.labelMedium)
+                        } else Text("🔄 Jana semula", style = MaterialTheme.typography.labelMedium)
+                    }
+                    androidx.compose.material3.TextButton(onClick = {
+                        val cm = ctxRandom.getSystemService(android.content.ClipboardManager::class.java)
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("Prompt video ${i + 1}", p))
+                        android.widget.Toast.makeText(ctxRandom, "Prompt video ${i + 1} disalin", android.widget.Toast.LENGTH_SHORT).show()
+                    }) { Text("📋 Salin", style = MaterialTheme.typography.labelMedium) }
+                }
+            }
         }
     }
 }

@@ -279,6 +279,51 @@ class VideoVM(app: Application) : BaseGenVM(app) {
         if (i in randomPrompts.indices) randomPrompts[i] = text
     }
 
+    /** Indeks prompt yang sedang dijana semula (satu-satu). */
+    val regenBusy = androidx.compose.runtime.mutableStateListOf<Int>()
+
+    /** Jana semula prompt untuk satu video sahaja, guna gambar yang sama. */
+    fun regenerateOne(i: Int) {
+        if (i !in randomPrompts.indices || i in regenBusy || randomBusy) return
+        val files: List<File> = if (mode == "sfv") {
+            val img = inputs.getOrNull(i / count.coerceAtLeast(1)) ?: return
+            listOf(File(img))
+        } else inputs.take(3).map { File(it) }
+        if (files.isEmpty()) return
+        val note = if (prompt.contains("she say:")) "" else prompt.trim()
+        val hook = listOf(
+            "mula dengan soalan kepada penonton", "mula dengan masalah harian", "mula dengan reaksi teruja",
+            "mula dengan testimoni ringkas", "mula dengan sebut harga/promo", "mula dengan cabaran atau perbandingan",
+            "mula dengan cerita pendek", "mula dengan amaran stok terhad"
+        ).random()
+        val style = listOf("hard", "problem", "santai", "cerita").random()
+        val old = randomPrompts[i]
+        val idea = listOfNotNull(
+            note.takeIf { it.isNotBlank() },
+            "Buat variasi berbeza: $hook. Jangan sama dengan prompt ini: ${old.take(300)}"
+        ).joinToString(" ")
+        viewModelScope.launch {
+            regenBusy.add(i)
+            try {
+                val out = withContext(Dispatchers.IO) {
+                    try {
+                        GeminiApi.autoPrompt(files, true, idea, style)
+                    } catch (e: my.studiojana.net.ApiException) {
+                        if (e.code != 429) throw e
+                        kotlinx.coroutines.delay(20_000)
+                        GeminiApi.autoPrompt(files, true, idea, style)
+                    }
+                }
+                if (i in randomPrompts.indices) randomPrompts[i] = out
+                message = "Prompt video ${i + 1} dijana semula."
+            } catch (e: Exception) {
+                message = "Video ${i + 1}: " + (e.message ?: "gagal jana semula")
+            } finally {
+                regenBusy.remove(i)
+            }
+        }
+    }
+
     init {
         prompt = Saved.draftVideoPrompt
         val last = Saved.lastCategory
