@@ -89,6 +89,7 @@ fun GalleryScreen(all: List<MediaItem>) {
     val cats = all.mapNotNull { it.options["category"] }.filter { it.isNotBlank() }.distinct().sorted()
     var viewingId by rememberSaveable { mutableStateOf<String?>(null) }
     var toDelete by remember { mutableStateOf<MediaItem?>(null) }
+    var deleteMany by remember { mutableStateOf<List<MediaItem>?>(null) }
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -184,6 +185,7 @@ fun GalleryScreen(all: List<MediaItem>) {
                 onSelectAll = { selected = selected + doneVideos.map { it.id } },
                 onClear = { selected = emptySet() },
                 onShare = { shareMany(ctx, sel) },
+                onDelete = { deleteMany = sel },
                 onTikTok = {
                     val vids = sel.filter { it.isVideo }
                     if (vids.isEmpty()) {
@@ -204,6 +206,29 @@ fun GalleryScreen(all: List<MediaItem>) {
             onDelete = { toDelete = viewing },
             onSave = { saveAll(listOf(viewing)) },
             onTikTok = { if (sendToTikTokDrafts(ctx, listOf(viewing.id))) viewingId = null }
+        )
+    }
+
+    deleteMany?.let { items ->
+        AlertDialog(
+            onDismissRequest = { deleteMany = null },
+            icon = { Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("Padam ${items.size} fail?") },
+            text = {
+                Text(
+                    "${items.count { it.isVideo }} video dan ${items.count { !it.isVideo }} gambar akan dibuang dari app secara kekal. " +
+                        "Fail yang sudah disimpan ke galeri telefon tidak terjejas."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    items.forEach { Jobs.delete(ctx, it) }
+                    selected = selected - items.map { it.id }.toSet()
+                    deleteMany = null
+                    Toast.makeText(ctx, "${items.size} fail dipadam", Toast.LENGTH_SHORT).show()
+                }) { Text("Padam ${items.size}", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteMany = null }) { Text("Batal") } }
         )
     }
 
@@ -374,11 +399,18 @@ private fun SelectionBar(
     onClear: () -> Unit,
     onShare: () -> Unit,
     onTikTok: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, tonalElevation = 4.dp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("$count dipilih", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text("$count dipilih", style = MaterialTheme.typography.titleSmall)
+                // Padam diletak jauh dari butang Draf TikTok (kanan bawah) supaya tidak tertekan
+                TextButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                    Text(" Padam", color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.weight(1f))
                 if (count < allVideos) TextButton(onClick = onSelectAll) { Text("Pilih semua video") }
                 TextButton(onClick = onClear) { Text("Batal") }
             }
