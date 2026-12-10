@@ -324,6 +324,60 @@ class VideoVM(app: Application) : BaseGenVM(app) {
         }
     }
 
+    /** Simpan satu prompt ke kategori semasa. */
+    fun saveToCategory(p: String) {
+        message = when {
+            category.isBlank() -> "Pilih kategori dulu untuk simpan prompt"
+            p.trim().length < 3 -> "Prompt terlalu pendek"
+            Saved.saveCatPrompt(category, p) -> "Prompt disimpan ke kategori \"$category\""
+            else -> "Prompt ini sudah ada dalam \"$category\""
+        }
+    }
+
+    /** Simpan semua prompt rawak ke kategori semasa. */
+    fun saveAllRandom() {
+        if (category.isBlank()) {
+            message = "Pilih kategori dulu untuk simpan prompt"
+            return
+        }
+        val n = randomPrompts.count { Saved.saveCatPrompt(category, it) }
+        message = if (n > 0) "$n prompt disimpan ke \"$category\"" else "Semua prompt ini sudah tersimpan"
+    }
+
+    /**
+     * Isi prompt setiap video guna prompt lama dari kategori.
+     * [chosen] kosong = pilih rawak dari semua prompt kategori; kalau prompt kurang dari bilangan video, ia diulang.
+     */
+    fun useSavedPrompts(chosen: List<String> = emptyList()) {
+        val pool = chosen.ifEmpty { Saved.promptsFor(category).shuffled() }
+        when {
+            category.isBlank() -> message = "Pilih kategori dulu"
+            pool.isEmpty() -> message = "Belum ada prompt tersimpan dalam \"$category\""
+            total == 0 -> message = "Tambah gambar dulu"
+            else -> {
+                randomPrompts.clear()
+                if (chosen.isEmpty()) {
+                    // Rawak: setiap pusingan dikocok semula supaya tak berulang dalam urutan sama
+                    var bag = pool.toMutableList()
+                    repeat(total) {
+                        if (bag.isEmpty()) bag = pool.shuffled().toMutableList()
+                        randomPrompts.add(bag.removeAt(0))
+                    }
+                } else {
+                    repeat(total) { randomPrompts.add(pool[it % pool.size]) }
+                }
+                randomSig = sig()
+                val ulang = if (pool.size < total) " (ada yang diulang)" else ""
+                message = "$total prompt lama dimasukkan$ulang. Semak, kemudian tekan Jana."
+            }
+        }
+    }
+
+    /** Tukar prompt satu video kepada prompt lama yang dipilih. */
+    fun setOneFromSaved(i: Int, p: String) {
+        if (i in randomPrompts.indices) randomPrompts[i] = p
+    }
+
     init {
         prompt = Saved.draftVideoPrompt
         val last = Saved.lastCategory

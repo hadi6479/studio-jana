@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -102,8 +104,23 @@ fun VideoScreen(vm: VideoVM = viewModel()) {
                     vm.promptStyle = it
                     Prefs.promptStyle = it
                 }
-                PromptBox(vm)
-                SavedPromptsBar(vm.prompt) { vm.prompt = it }
+                var showOld by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+                val catMap by Saved.catPrompts.collectAsStateWithLifecycle()
+                val nOld = catMap[vm.category]?.size ?: 0
+                PromptBox(vm) {
+                    androidx.compose.material3.OutlinedButton(onClick = {
+                        if (vm.category.isBlank()) vm.message = "Pilih kategori dulu" else showOld = true
+                    }) { Text("📂 Guna prompt lama ($nOld)") }
+                }
+                SavedPromptsBar(vm.prompt, onSave = { vm.saveToCategory(vm.prompt) }) { vm.prompt = it }
+                if (showOld) {
+                    SavedPromptsDialog(
+                        category = vm.category,
+                        multi = false,
+                        onPickOne = { vm.prompt = it },
+                        onDismiss = { showOld = false }
+                    )
+                }
             }
         }
 
@@ -280,6 +297,10 @@ private fun RandomPromptsSection(vm: VideoVM) {
         label = { Text("Nota (pilihan): cth harga RM29, beli 2 percuma 1") },
         maxLines = 3
     )
+    var showOld by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var swapFor by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val catMap by Saved.catPrompts.collectAsStateWithLifecycle()
+    val nOld = catMap[vm.category]?.size ?: 0
     androidx.compose.material3.Button(
         onClick = { vm.makeRandomPrompts() },
         enabled = !vm.randomBusy && vm.inputs.isNotEmpty()
@@ -294,6 +315,40 @@ private fun RandomPromptsSection(vm: VideoVM) {
         } else {
             Text(if (vm.randomPrompts.isEmpty()) "🎲 Jana ${vm.total} prompt rawak" else "🎲 Jana semula ${vm.total} prompt")
         }
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        androidx.compose.material3.OutlinedButton(
+            onClick = { if (vm.category.isBlank()) vm.message = "Pilih kategori dulu" else showOld = true },
+            enabled = !vm.randomBusy && vm.inputs.isNotEmpty()
+        ) { Text("📂 Guna prompt lama ($nOld)") }
+        if (vm.randomPrompts.isNotEmpty()) {
+            androidx.compose.material3.OutlinedButton(
+                onClick = { vm.saveAllRandom() },
+                enabled = !vm.randomBusy
+            ) { Text("💾 Simpan semua") }
+        }
+    }
+    if (showOld) {
+        SavedPromptsDialog(
+            category = vm.category,
+            multi = true,
+            total = vm.total,
+            onRandomAll = { vm.useSavedPrompts() },
+            onManual = { vm.useSavedPrompts(it) },
+            onDismiss = { showOld = false }
+        )
+    }
+    if (swapFor >= 0) {
+        val i = swapFor
+        SavedPromptsDialog(
+            category = vm.category,
+            multi = false,
+            onPickOne = { vm.setOneFromSaved(i, it) },
+            onDismiss = { swapFor = -1 }
+        )
     }
     if (vm.randomPrompts.isNotEmpty() && !vm.randomReady && !vm.randomBusy) {
         Text(
@@ -328,7 +383,10 @@ private fun RandomPromptsSection(vm: VideoVM) {
                     maxLines = 4,
                     enabled = !busyOne
                 )
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
                     androidx.compose.material3.TextButton(
                         onClick = { vm.regenerateOne(i) },
                         enabled = !busyOne && !vm.randomBusy
@@ -344,6 +402,13 @@ private fun RandomPromptsSection(vm: VideoVM) {
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("Prompt video ${i + 1}", p))
                         android.widget.Toast.makeText(ctxRandom, "Prompt video ${i + 1} disalin", android.widget.Toast.LENGTH_SHORT).show()
                     }) { Text("📋 Salin", style = MaterialTheme.typography.labelMedium) }
+                    androidx.compose.material3.TextButton(onClick = { vm.saveToCategory(p) }) {
+                        Text("💾 Simpan", style = MaterialTheme.typography.labelMedium)
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (vm.category.isBlank()) vm.message = "Pilih kategori dulu" else swapFor = i },
+                        enabled = !busyOne && !vm.randomBusy
+                    ) { Text("📂 Tukar", style = MaterialTheme.typography.labelMedium) }
                 }
             }
         }

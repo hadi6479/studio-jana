@@ -153,31 +153,23 @@ fun CategoryPicker(selected: String, onSelect: (String) -> Unit) {
     }
 }
 
-/** Butang simpan prompt + senarai prompt tersimpan. */
+/** Butang simpan prompt ke kategori + sejarah prompt yang pernah dijana. */
 @Composable
-fun SavedPromptsBar(current: String, onPick: (String) -> Unit) {
-    val ctx = LocalContext.current
+fun SavedPromptsBar(current: String, onSave: () -> Unit, onPick: (String) -> Unit) {
     val prompts by Saved.prompts.collectAsStateWithLifecycle()
     var show by remember { mutableStateOf(false) }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = {
-            if (current.trim().length < 3) {
-                Toast.makeText(ctx, "Prompt terlalu pendek", Toast.LENGTH_SHORT).show()
-            } else {
-                Saved.savePrompt(current)
-                Toast.makeText(ctx, "Prompt disimpan", Toast.LENGTH_SHORT).show()
-            }
-        }) { Text("Simpan prompt") }
+        TextButton(onClick = onSave, enabled = current.trim().length >= 3) { Text("💾 Simpan ke kategori") }
         TextButton(onClick = { show = true }, enabled = prompts.isNotEmpty()) {
-            Text("Prompt tersimpan (${prompts.size})")
+            Text("Sejarah (${prompts.size})")
         }
     }
 
     if (show) {
         AlertDialog(
             onDismissRequest = { show = false },
-            title = { Text("Prompt tersimpan") },
+            title = { Text("Sejarah prompt") },
             text = {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(prompts) { p ->
@@ -206,4 +198,100 @@ fun SavedPromptsBar(current: String, onPick: (String) -> Unit) {
             confirmButton = { TextButton(onClick = { show = false }) { Text("Tutup") } }
         )
     }
+}
+
+/**
+ * Senarai prompt lama dalam satu kategori.
+ * multi = false: tekan satu prompt untuk guna, atau "Rawak" untuk pilih satu secara rawak.
+ * multi = true: tandakan beberapa prompt (manual) atau "Rawak semua" untuk isi setiap video secara rawak.
+ */
+@Composable
+fun SavedPromptsDialog(
+    category: String,
+    multi: Boolean,
+    total: Int = 1,
+    onPickOne: (String) -> Unit = {},
+    onRandomAll: () -> Unit = {},
+    onManual: (List<String>) -> Unit = {},
+    onDismiss: () -> Unit,
+) {
+    val all by Saved.catPrompts.collectAsStateWithLifecycle()
+    val prompts = all[category] ?: emptyList()
+    val picked = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Prompt lama · $category (${prompts.size})") },
+        text = {
+            Column {
+                if (prompts.isEmpty()) {
+                    Text(
+                        "Belum ada prompt tersimpan dalam kategori ini. Jana dengan Auto Prompt, " +
+                            "kemudian tekan \"💾 Simpan ke kategori\".",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                } else if (multi) {
+                    Text(
+                        "Tanda prompt ikut urutan video (1, 2, 3…), atau tekan Rawak semua. " +
+                            "Kalau dipilih kurang dari $total, prompt akan diulang.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    items(prompts) { p ->
+                        val idx = picked.indexOf(p)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (multi) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = idx >= 0,
+                                    onCheckedChange = { if (it) picked.add(p) else picked.remove(p) }
+                                )
+                            }
+                            Text(
+                                (if (idx >= 0) "#${idx + 1} " else "") + p,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        if (multi) {
+                                            if (idx >= 0) picked.remove(p) else picked.add(p)
+                                        } else {
+                                            onPickOne(p)
+                                            onDismiss()
+                                        }
+                                    }
+                                    .padding(vertical = 10.dp)
+                            )
+                            IconButton(onClick = {
+                                picked.remove(p)
+                                Saved.removeCatPrompt(category, p)
+                            }) {
+                                Icon(Icons.Default.Delete, "Padam prompt", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (prompts.isNotEmpty()) {
+                if (multi) {
+                    TextButton(onClick = {
+                        if (picked.isEmpty()) onRandomAll() else onManual(picked.toList())
+                        onDismiss()
+                    }) { Text(if (picked.isEmpty()) "🎲 Rawak semua ($total)" else "Guna ${picked.size} dipilih") }
+                } else {
+                    TextButton(onClick = {
+                        onPickOne(prompts.random())
+                        onDismiss()
+                    }) { Text("🎲 Rawak") }
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Tutup") } }
+    )
 }

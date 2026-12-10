@@ -119,14 +119,17 @@ fun RefImagesRow(vm: BaseGenVM, max: Int) {
 }
 
 @Composable
-fun PromptBox(vm: BaseGenVM) {
+fun PromptBox(vm: BaseGenVM, extra: (@Composable () -> Unit)? = null) {
     OutlinedTextField(
         value = vm.prompt,
         onValueChange = { vm.prompt = it },
         modifier = Modifier.fillMaxWidth().heightIn(min = 130.dp),
         placeholder = { Text("Tulis prompt sendiri, atau tekan Auto Prompt. Boleh tulis nota ringkas dulu (cth: harga RM29, beli 2 percuma 1)") },
     )
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         OutlinedButton(onClick = { vm.autoPrompt() }, enabled = !vm.autoBusy) {
             if (vm.autoBusy) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -135,6 +138,10 @@ fun PromptBox(vm: BaseGenVM) {
             }
             Spacer(Modifier.width(8.dp))
             Text("Auto Prompt (AI)")
+        }
+        if (extra != null) {
+            Spacer(Modifier.width(8.dp))
+            extra()
         }
         Spacer(Modifier.width(8.dp))
         TextButton(onClick = { vm.prompt = "" }) { Text("Kosongkan") }
