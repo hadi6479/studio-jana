@@ -44,6 +44,7 @@ const DEFAULTS = {
   cost_omni: "1",
   cost_veo: "1",
   cost_image: "1",
+  cost_image_ref: "2",
   prompt_model: "gemini-3.1-flash-lite",
   telegram: "",
   whatsapp: "",
@@ -167,7 +168,7 @@ function accountState(c, s) {
     used_today: usedToday,
     active,
     reason,
-    costs: { omni: +s.cost_omni, veo: +s.cost_veo, image: +s.cost_image },
+    costs: { omni: +s.cost_omni, veo: +s.cost_veo, image: +s.cost_image, image_ref: +s.cost_image_ref },
     contact: { telegram: s.telegram, whatsapp: s.whatsapp },
     username: c.username || "",
     phone: c.phone || "",
@@ -990,8 +991,10 @@ async function videoStatus(env, c, model, id, download) {
   return new Response(text, { status: r.status, headers: { "content-type": "application/json" } });
 }
 
-// Gambar: Nano Banana Pro (mode "img" Nexabot) — teks sahaja, tiada gambar rujukan.
-// Nexabot pulangkan job_id; server tunggu sampai siap supaya app terus dapat image.url.
+// Gambar:
+//  - Tanpa gambar rujukan: Nano Banana Pro (mode "img") — job_id, server tunggu siap.
+//  - Dengan gambar rujukan (image to image): Nano Banana Pro 2.1 (/api/v1/image, segerak).
+// Kedua-dua pulangkan { ok, image: { url } } kepada app.
 const IMG_ASPECT = { "1:1": 1, "16:9": 2, "9:16": 5 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1000,12 +1003,13 @@ async function image(req, env, c) {
   try { body = await req.json(); } catch (_) {}
   const prompt = String(body.prompt || "").trim().slice(0, 4000);
   if (prompt.length < 3) return err(400, "Tulis prompt dulu");
+  const refs = Array.isArray(body.images) ? body.images.filter((x) => typeof x === "string" && x.startsWith("data:image/")).slice(0, 10) : [];
   const aspect = IMG_ASPECT[body.aspect] || 5; // default 9:16
 
   const s = await settings(env);
   if (!s.nx_key) return err(503, "Server belum ada API key. Hubungi admin.");
-  const cost = Math.max(0, parseInt(s.cost_image) || 0);
-  const denied = await charge(env, c, cost, s, "Gambar AI");
+  const cost = Math.max(0, parseInt(refs.length ? s.cost_image_ref : s.cost_image) || 0);
+  const denied = await charge(env, c, cost, s, refs.length ? "Gambar AI (dari gambar)" : "Gambar AI");
   if (denied) return denied;
   const fail = async (status, msg) => {
     await refund(env, c.code, cost, effKind(c));
@@ -1020,6 +1024,21 @@ async function image(req, env, c) {
     try { o = JSON.parse(await r.text()); } catch (_) {}
     return { r, o };
   });
+
+  if (refs.length) {
+    // Image to image: Nano Banana Pro 2.1
+    let res;
+    try {
+      res = await call("/api/v1/image", { prompt, images: refs, aspect: IMG_ASPECT[body.aspect] ? body.aspect : "9:16" });
+    } catch (e) {
+      return fail(502, "Penyedia gambar tidak dapat dihubungi");
+    }
+    const url = res.o.image && res.o.image.url;
+    if (!res.r.ok || !res.o.ok || !url) {
+      return fail(res.r.status >= 400 ? res.r.status : 502, res.o.error || `Penyedia: HTTP ${res.r.status}`);
+    }
+    return json({ ok: true, image: res.o.image, model_label: "Nano Banana Pro 2.1" });
+  }
 
   let start;
   try {
@@ -1089,7 +1108,7 @@ async function admin(req, env, url, parts) {
   if (what === "settings") {
     if (req.method === "POST") {
       const b = await req.json().catch(() => ({}));
-      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "prompt_model", "ty_key", "ty_cat", "scr_key", "nxs_key", "hot_country", "hot_cache_hours", "hot_daily",
+      for (const k of ["nx_key", "gemini_key", "cost_omni", "cost_veo", "cost_image", "cost_image_ref", "prompt_model", "ty_key", "ty_cat", "scr_key", "nxs_key", "hot_country", "hot_cache_hours", "hot_daily",
         "spin_limit", "earn_wait", "p_one", "p_five", "signup_coins"]) {
         if (b[k] !== undefined && String(b[k]).trim() !== "") await setSetting(env, k, String(b[k]).trim());
       }
@@ -1103,7 +1122,7 @@ async function admin(req, env, url, parts) {
       ok: true,
       nx_key: mask(s.nx_key), gemini_key: mask(s.gemini_key),
       telegram: s.telegram, whatsapp: s.whatsapp,
-      cost_omni: +s.cost_omni, cost_veo: +s.cost_veo, cost_image: +s.cost_image, prompt_model: s.prompt_model,
+      cost_omni: +s.cost_omni, cost_veo: +s.cost_veo, cost_image: +s.cost_image, cost_image_ref: +s.cost_image_ref, prompt_model: s.prompt_model,
       spin_limit: +s.spin_limit, earn_wait: +s.earn_wait, p_one: +s.p_one, p_five: +s.p_five,
       signup_coins: +s.signup_coins, earn_links: s.earn_links,
       ty_key: mask(s.ty_key), ty_cat: s.ty_cat, ty_email: s.ty_email, ty_sandbox: s.ty_sandbox === "1", ty_qr: s.ty_qr === "1",

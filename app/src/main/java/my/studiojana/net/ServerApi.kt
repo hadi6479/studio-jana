@@ -35,6 +35,7 @@ data class Account(
     val totalUsed: Int = 0,
     val createdAt: Long = 0,
     val phone: String = "",
+    val costImageRef: Int = 2,
 ) {
     companion object {
         fun from(o: JSONObject): Account {
@@ -47,7 +48,7 @@ data class Account(
                 k.optString("telegram"), k.optString("whatsapp"),
                 o.optString("username"), o.optInt("spent_total"), o.optInt("earned_total"),
                 o.optInt("total_used"), o.optLong("created_at"), o.optString("phone")
-            )
+            ).copy(costImageRef = c.optInt("image_ref", 2))
         }
     }
 }

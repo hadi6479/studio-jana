@@ -378,6 +378,7 @@ private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
     var cOmni by remember { mutableStateOf("") }
     var cVeo by remember { mutableStateOf("") }
     var cImg by remember { mutableStateOf("") }
+    var cImgRef by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("") }
 
     LaunchedEffect(reload) {
@@ -386,7 +387,7 @@ private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
             cur = o
             tg = o.optString("telegram"); wa = o.optString("whatsapp")
             cOmni = o.optInt("cost_omni").toString(); cVeo = o.optInt("cost_veo").toString()
-            cImg = o.optInt("cost_image").toString(); model = o.optString("prompt_model")
+            cImg = o.optInt("cost_image").toString(); cImgRef = o.optInt("cost_image_ref", 2).toString(); model = o.optString("prompt_model")
         }
     }
     val o = cur
@@ -411,6 +412,7 @@ private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
         NumField("Video Veo", cVeo, Modifier.weight(1f)) { cVeo = it }
         NumField("Gambar", cImg, Modifier.weight(1f)) { cImg = it }
     }
+    NumField("Gambar dari gambar (image to image)", cImgRef, Modifier.fillMaxWidth()) { cImgRef = it }
     Text("Hubungi admin (dipapar bila pakej tamat / koin habis)", style = MaterialTheme.typography.titleSmall)
     OutlinedTextField(tg, { tg = it }, Modifier.fillMaxWidth(), label = { Text("Telegram (cth https://t.me/namaanda)") }, singleLine = true)
     OutlinedTextField(wa, { wa = it }, Modifier.fillMaxWidth(), label = { Text("WhatsApp (cth 60123456789)") }, singleLine = true)
@@ -421,7 +423,7 @@ private fun ServerSection(run: (suspend () -> Unit) -> Unit) {
                     ServerApi.adminPost(
                         "/settings", JSONObject().put("nx_key", nx).put("gemini_key", gem).put("telegram", tg)
                             .put("whatsapp", wa).put("cost_omni", cOmni).put("cost_veo", cVeo)
-                            .put("cost_image", cImg).put("prompt_model", model)
+                            .put("cost_image", cImg).put("cost_image_ref", cImgRef).put("prompt_model", model)
                     )
                 }
                 nx = ""; gem = ""

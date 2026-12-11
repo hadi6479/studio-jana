@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  *    status GET /api/v1/jobs/:id, muat turun GET /api/v1/jobs/:id/download
  *  - Video Veo 3.1:        POST /api/v1/veo  {mode:"t2v"|"i2v", prompt, ratio, media[1–3]} (i2v sentiasa 8 saat)
  *    status GET /api/v1/veo/jobs/:id, muat turun GET /api/v1/veo/jobs/:id/download
- *  - Gambar Nano Banana Pro: melalui server (mode "img", teks sahaja) — server tunggu siap, pulang image.url
+ *  - Gambar: tanpa rujukan = Nano Banana Pro (mode "img"); dengan rujukan = Nano Banana Pro 2.1. Server pulang image.url
  *  - Baki kredit: GET /api/v1/api/credit
  * Gambar dihantar sebagai data URI base64.
  */
@@ -121,10 +121,14 @@ object NexaApi {
     /** Nisbah yang diterima Nano Banana Pro. */
     val IMAGE_ASPECTS = listOf("9:16", "1:1", "16:9")
 
-    /** Jana satu gambar Nano Banana Pro (teks sahaja, ~15–30s). Pulangkan (bytes, mime). */
-    fun generateImage(prompt: String, aspect: String): Pair<ByteArray, String> {
+    /**
+     * Jana satu gambar. Tanpa [images] = Nano Banana Pro (teks, ~15–30s);
+     * dengan [images] = image to image, Nano Banana Pro 2.1 (~30–60s). Pulangkan (bytes, mime).
+     */
+    fun generateImage(prompt: String, images: List<File>, aspect: String): Pair<ByteArray, String> {
         val a = if (aspect in IMAGE_ASPECTS) aspect else "9:16"
         val b = JSONObject().put("prompt", prompt.take(4000)).put("aspect", a)
+        if (images.isNotEmpty()) b.put("images", media(images, 3))
         val o = post("/v1/image", b)
         ServerApi.refreshQuietly()
         val url = o.optJSONObject("image")?.optString("url").orEmpty()

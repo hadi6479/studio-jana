@@ -206,11 +206,11 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             OpenFlowButton()
         }
 
-        StepCard(1, if (vm.provider == "nexabot") "Gambar untuk Auto Prompt (pilihan)" else "Gambar rujukan") {
+        StepCard(1, if (vm.provider == "nexabot") "Gambar rujukan (pilihan)" else "Gambar rujukan") {
             if (vm.provider == "nexabot") {
                 Text(
-                    "Nano Banana Pro jana gambar dari prompt sahaja. Gambar di sini hanya dibaca oleh " +
-                        "Auto Prompt untuk tulis prompt — ia tidak dihantar ke penjana.",
+                    "Tanpa gambar: jana dari prompt (Nano Banana Pro). Dengan gambar: AI ubah / guna gambar " +
+                        "anda sebagai rujukan (image to image, Nano Banana Pro 2.1).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -240,7 +240,8 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 InfoPill("${vm.count} gambar")
                 val acc by my.studiojana.net.ServerApi.account.collectAsStateWithLifecycle()
-                InfoPill(if (acc?.kind == "unlimited") "Unlimited" else "${vm.count * (acc?.costImage ?: 1)} koin")
+                val per = if (vm.provider == "nexabot" && vm.inputs.isNotEmpty()) (acc?.costImageRef ?: 2) else (acc?.costImage ?: 1)
+                InfoPill(if (acc?.kind == "unlimited") "Unlimited" else "${vm.count * per} koin")
             }
         }
 
@@ -252,7 +253,7 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             onClick = { vm.generate() }
         )
         Text(
-            "Jana gambar guna Nano Banana Pro.",
+            if (vm.provider == "nexabot" && vm.inputs.isNotEmpty()) "Image to image guna Nano Banana Pro 2.1." else "Jana gambar guna Nano Banana Pro.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
