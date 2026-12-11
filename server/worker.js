@@ -990,26 +990,66 @@ async function videoStatus(env, c, model, id, download) {
   return new Response(text, { status: r.status, headers: { "content-type": "application/json" } });
 }
 
+// Gambar: Nano Banana Pro (mode "img" Nexabot) — teks sahaja, tiada gambar rujukan.
+// Nexabot pulangkan job_id; server tunggu sampai siap supaya app terus dapat image.url.
+const IMG_ASPECT = { "1:1": 1, "16:9": 2, "9:16": 5 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function image(req, env, c) {
+  let body = {};
+  try { body = await req.json(); } catch (_) {}
+  const prompt = String(body.prompt || "").trim().slice(0, 4000);
+  if (prompt.length < 3) return err(400, "Tulis prompt dulu");
+  const aspect = IMG_ASPECT[body.aspect] || 5; // default 9:16
+
   const s = await settings(env);
+  if (!s.nx_key) return err(503, "Server belum ada API key. Hubungi admin.");
   const cost = Math.max(0, parseInt(s.cost_image) || 0);
   const denied = await charge(env, c, cost, s, "Gambar AI");
   if (denied) return denied;
-  let r;
+  const fail = async (status, msg) => {
+    await refund(env, c.code, cost, effKind(c));
+    return err(status, msg);
+  };
+  const call = (path, payload) => fetch(NX + path, {
+    method: payload ? "POST" : "GET",
+    headers: { "x-api-key": s.nx_key, "content-type": "application/json" },
+    body: payload ? JSON.stringify(payload) : undefined,
+  }).then(async (r) => {
+    let o = {};
+    try { o = JSON.parse(await r.text()); } catch (_) {}
+    return { r, o };
+  });
+
+  let start;
   try {
-    r = await proxyNexabot(env, "/api/v1/image", req);
+    start = await call("/api/v1/api", { mode: "img", prompt, aspect });
   } catch (e) {
-    await refund(env, c.code, cost, effKind(c));
-    return err(502, "Penyedia gambar tidak dapat dihubungi");
+    return fail(502, "Penyedia gambar tidak dapat dihubungi");
   }
-  const text = await r.text();
-  let o = {};
-  try { o = JSON.parse(text); } catch (_) {}
-  if (!r.ok || !o.ok) {
-    await refund(env, c.code, cost, effKind(c));
-    return err(r.status >= 400 ? r.status : 502, o.error || `Penyedia: HTTP ${r.status}`);
+  const { r, o } = start;
+  if (!r.ok || !o.ok || !o.job_id) {
+    return fail(r.status >= 400 ? r.status : 502, o.error || `Penyedia: HTTP ${r.status}`);
   }
-  return new Response(text, { status: 200, headers: { "content-type": "application/json" } });
+
+  // Semak status setiap 3 saat, maksimum ~2 minit
+  for (let i = 0; i < 40; i++) {
+    await sleep(3000);
+    let st;
+    try { st = await call(`/api/v1/jobs/${o.job_id}`); } catch (_) { continue; }
+    const job = st.o.job || st.o;
+    if (job.status === "failed") return fail(502, job.error || "Jana gambar gagal");
+    if (job.status === "done") {
+      const url = job.storage_url;
+      if (!url) return fail(502, "Penyedia tak pulangkan URL gambar");
+      return json({
+        ok: true,
+        image: { url, width: job.width || null, height: job.height || null },
+        model_label: "Nano Banana Pro",
+      });
+    }
+  }
+  return fail(504, "Gambar mengambil masa terlalu lama. Cuba lagi.");
 }
 
 async function gemini(req, env, c, model) {

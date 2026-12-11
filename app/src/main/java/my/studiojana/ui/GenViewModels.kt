@@ -111,8 +111,11 @@ abstract class BaseGenVM(app: Application) : AndroidViewModel(app) {
         return false
     }
 
+    /** Perlu gambar rujukan sebelum jana? (Gambar Nano Banana Pro: tidak) */
+    protected open val needsInputs: Boolean get() = true
+
     protected fun validate(): Boolean {
-        if (inputs.isEmpty()) {
+        if (needsInputs && inputs.isEmpty()) {
             message = "Pilih sekurang-kurangnya 1 gambar rujukan"
             return false
         }
@@ -435,6 +438,9 @@ class ImageVM(app: Application) : BaseGenVM(app) {
     /** Penyedia gambar: "nexabot" (Nano Banana Pro) atau "gemini". */
     var provider by mutableStateOf(Prefs.imageProvider)
         private set
+
+    // Nano Banana Pro jana dari prompt sahaja; gambar hanya untuk Auto Prompt
+    override val needsInputs: Boolean get() = provider != "nexabot"
 
     fun selectProvider(p: String) {
         provider = p

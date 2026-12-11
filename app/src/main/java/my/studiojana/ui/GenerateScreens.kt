@@ -206,7 +206,15 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             OpenFlowButton()
         }
 
-        StepCard(1, "Gambar rujukan") {
+        StepCard(1, if (vm.provider == "nexabot") "Gambar untuk Auto Prompt (pilihan)" else "Gambar rujukan") {
+            if (vm.provider == "nexabot") {
+                Text(
+                    "Nano Banana Pro jana gambar dari prompt sahaja. Gambar di sini hanya dibaca oleh " +
+                        "Auto Prompt untuk tulis prompt — ia tidak dihantar ke penjana.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             RefImagesRow(vm, max = 3)
         }
 
@@ -223,7 +231,7 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             ChoiceRow(
                 "Nisbah",
                 if (vm.provider == "nexabot") {
-                    listOf("9:16", "1:1", "16:9", "4:5", "5:4", "3:2", "2:3").map { it to it } + ("auto" to "Ikut gambar")
+                    my.studiojana.net.NexaApi.IMAGE_ASPECTS.map { it to it }
                 } else {
                     listOf("1:1" to "1:1", "9:16" to "9:16", "16:9" to "16:9", "3:4" to "3:4", "4:3" to "4:3")
                 },
@@ -236,14 +244,15 @@ fun ImageScreen(vm: ImageVM = viewModel()) {
             }
         }
 
-        val ready = vm.inputs.isNotEmpty() && vm.prompt.trim().length >= 3
+        val needImg = vm.provider != "nexabot"
+        val ready = (!needImg || vm.inputs.isNotEmpty()) && vm.prompt.trim().length >= 3
         GradientButton(
-            text = if (ready) "✨ Jana ${vm.count} gambar" else "Tambah gambar & prompt dulu",
+            text = if (ready) "✨ Jana ${vm.count} gambar" else if (needImg) "Tambah gambar & prompt dulu" else "Tulis prompt dulu",
             enabled = ready,
             onClick = { vm.generate() }
         )
         Text(
-            "Jana gambar guna Nano Banana Pro 2.1.",
+            "Jana gambar guna Nano Banana Pro.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

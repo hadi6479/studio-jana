@@ -35,7 +35,7 @@ class ImageWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
             val refs = item.inputs.map { File(it) }.filter { it.exists() }
             val ratio = item.options["ratio"] ?: "1:1"
             val (bytes, mime) = if (item.options["provider"] == "nexabot") {
-                NexaApi.generateImage(prompt = item.prompt, images = refs, aspect = ratio)
+                NexaApi.generateImage(prompt = item.prompt, aspect = ratio) // Nano Banana Pro: teks sahaja
             } else {
                 GeminiApi.generateImage(prompt = item.prompt, images = refs, ratio = ratio)
             }
